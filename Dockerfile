@@ -11,8 +11,9 @@ ENV NODE_ENV=production
 COPY package*.json ./
 RUN npm ci --omit=dev
 COPY --from=build /app/dist ./dist
-COPY public ./public
-COPY themes ./themes
+COPY --from=build /app/public ./public
+COPY --from=build /app/themes ./themes
+COPY --from=build /app/plugins ./plugins
 EXPOSE 3000
 VOLUME ["/app/data"]
 CMD ["node", "dist/index.js"]

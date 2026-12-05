@@ -15,7 +15,19 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - name: Type check
-        run: npx tsc --noEmit
+      - name: Type check (server + browser bundle)
+        run: npm run typecheck
       - name: Build
         run: npm run build
+      - name: Formula engine harness
+        run: npm run test:formula
+      - name: Spreadsheet API harness
+        run: |
+          node dist/index.js > server.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:3000/healthz && break || sleep 1
+          done
+          BASE=http://localhost:3000 CHECK_USER=ci CHECK_PASS=ci-pass-123 node scripts/sheets-api-check.mjs
+      - name: Server log on failure
+        if: failure()
+        run: cat server.log

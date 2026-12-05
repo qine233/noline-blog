@@ -1,13 +1,16 @@
 {
-  "name": "blog",
-  "version": "0.5.0",
+  "name": "noline-workspace",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
-  "description": "A from-scratch blog system: Node + Hono + SQLite",
+  "description": "A from-scratch workspace platform: Node + Hono + SQLite, with a hand-written spreadsheet engine",
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc",
-    "start": "node dist/index.js"
+    "build": "tsc && tsc -p tsconfig.web.json",
+    "start": "node dist/index.js",
+    "build:web": "tsc -p tsconfig.web.json",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "test:formula": "tsx scripts/formula-check.ts"
   },
   "dependencies": {
     "hono": "^4.13.19"

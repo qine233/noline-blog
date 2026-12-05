@@ -360,3 +360,9 @@ export function importComment(
     'INSERT INTO comments (post_id, author, content, created_at) VALUES (?, ?, ?, ?)',
   ).run(postId, author, content, createdAt);
 }
+
+export function getUserById(id: number): User | undefined {
+  return db.prepare('SELECT id, username, password_hash FROM users WHERE id = ?').get(id) as
+    | User
+    | undefined;
+}

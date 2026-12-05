@@ -7,6 +7,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from './types.js';
 import { publicRoutes } from './routes/public.js';
 import { adminRoutes } from './routes/admin.js';
+import { appRoutes } from './routes/app.js';
 import { userCount } from './db.js';
 import { layout } from './render.js';
 import { getActiveTheme } from './theme/store.js';
@@ -16,6 +17,7 @@ const app = new Hono<AppEnv>();
 
 app.route('/', publicRoutes);
 app.route('/', adminRoutes);
+app.route('/', appRoutes);
 
 // Load enabled plugins before serving; this also mounts their routes.
 await reloadPlugins(app);
@@ -30,8 +32,13 @@ app.get('/style.css', (c) =>
   c.text(adminCss, 200, { 'Content-Type': 'text/css; charset=utf-8' }),
 );
 
-app.get('/theme.css', (c) => {
-  const dir = getActiveTheme();
+app.get('/app.css', (c) => {
+  const file = path.join(process.cwd(), 'public', 'app.css');
+  const body = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  return c.text(body, 200, { 'Content-Type': 'text/css; charset=utf-8' });
+});
+
+app.get('/theme.css', (c) => {  const dir = getActiveTheme();
   const file = path.join(process.cwd(), 'themes', dir, 'style.css');
   const body = existsSync(file) ? readFileSync(file, 'utf8') : '';
   return c.text(body, 200, { 'Content-Type': 'text/css; charset=utf-8' });

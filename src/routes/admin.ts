@@ -58,15 +58,22 @@ adminRoutes.use('*', async (c, next) => {
   }
   const token = getCookie(c, SESSION_COOKIE);
   const userId = token ? verifySession(token) : null;
-  if (!userId) return c.redirect('/admin/login');
+  if (!userId) return c.redirect('/admin/login?next=' + encodeURIComponent(path));
   c.set('userId', userId);
   await next();
 });
 
-function loginForm(error?: string): string {
+function safeNext(raw?: string): string | null {
+  // Only same-site paths, so a login redirect can never point off-box.
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//')) return null;
+  return raw;
+}
+
+function loginForm(error?: string, next?: string | null): string {
   return `<h1>登录</h1>
 ${error ? `<p class="error">${escapeHtml(error)}</p>` : ''}
 <form method="post" action="/admin/login" class="auth-form">
+  ${next ? `<input type="hidden" name="next" value="${escapeHtml(next)}">` : ''}
   <label>用户名<input name="username" required autofocus></label>
   <label>密码<input name="password" type="password" required></label>
   <button type="submit">登录</button>
@@ -155,18 +162,20 @@ function slugError(slug: string): string | null {
 // --- login / logout ------------------------------------------------------
 
 adminRoutes.get('/admin/login', (c) => {
+  const next = safeNext(c.req.query('next'));
   const token = getCookie(c, SESSION_COOKIE);
-  if (token && verifySession(token)) return c.redirect('/admin');
-  return c.html(layout('登录', loginForm()));
+  if (token && verifySession(token)) return c.redirect(next ?? '/admin');
+  return c.html(layout('登录', loginForm(undefined, next)));
 });
 
 adminRoutes.post('/admin/login', async (c) => {
   const form = await c.req.parseBody();
   const username = String(form.username ?? '').trim();
   const password = String(form.password ?? '');
+  const next = safeNext(String(form.next ?? ''));
   const user = getUserByUsername(username);
   if (!user || !verifyPassword(password, user.password_hash)) {
-    return c.html(layout('登录', loginForm('用户名或密码错误')), 401);
+    return c.html(layout('登录', loginForm('用户名或密码错误', next)), 401);
   }
   setCookie(c, SESSION_COOKIE, signSession(user.id), {
     httpOnly: true,
@@ -174,7 +183,7 @@ adminRoutes.post('/admin/login', async (c) => {
     path: '/',
     maxAge: 30 * 24 * 60 * 60,
   });
-  return c.redirect('/admin');
+  return c.redirect(next ?? '/admin');
 });
 
 adminRoutes.post('/admin/logout', (c) => {

@@ -3,6 +3,7 @@ import { activeTab, applyOps, getTab, normalizeDoc, type Op, type SheetDoc } fro
 import { Calculator } from '../src/sheets/formula/engine.js';
 import { NUMBER_FORMATS } from '../src/sheets/format.js';
 import { Grid, rangeLabel } from './sheets/grid.js';
+import { ListView } from './sheets/list-view.js';
 
 interface Boot {
   id: string;
@@ -11,6 +12,8 @@ interface Boot {
   doc: SheetDoc;
   me: { userId: number; name: string; clientId: string };
   owner: boolean;
+  canEdit: boolean;
+  visibility: 'private' | 'public';
 }
 
 interface Peer {
@@ -45,6 +48,8 @@ class SheetApp {
   private els: Record<string, HTMLElement> = {};
   private revisions: RevisionInfo[] = [];
   private compareWith = 0;
+  private canEdit = boot.canEdit !== false;
+  private list!: ListView;
 
   constructor() {
     this.doc = normalizeDoc(boot.doc);
@@ -57,13 +62,22 @@ class SheetApp {
       confirm: (m) => window.confirm(m),
       username: () => boot.me.name,
       peers: () => this.peers,
+      editable: () => this.canEdit,
+      onLocked: () => this.setStatus('只读表格', 'busy'),
+    });
+    this.list = new ListView(this.els.list, {
+      doc: () => this.doc,
+      commit: (ops) => this.commit(ops),
+      editable: () => this.canEdit,
+      locate: (r, c) => this.locate(r, c),
+      status: (text, kind) => this.setStatus(text, kind),
     });
     this.renderTabs();
     this.bindToolbar();
     this.bindWindow();
     this.connect();
     this.loadRevisions();
-    this.setStatus('已载入', 'ok');
+    this.setStatus(this.canEdit ? '已载入' : '只读', 'ok');
     this.els.status.textContent = `A1 · 版本 v${this.rev} · 在线 1 人`;
     window.addEventListener('sheet:cursor', ((e: CustomEvent) => this.onCursor(e.detail)) as EventListener);
     window.addEventListener('sheet:save-now', () => void this.snapshot());
@@ -82,18 +96,49 @@ class SheetApp {
   private mount(): void {
     root!.innerHTML = `
 <div class="sheet-top">
-  <a class="sheet-back" href="/app/sheets">表格</a>
-  <input class="sheet-title" id="st-title" value="${escapeAttr(boot.title)}" maxlength="80">
+  <a class="sheet-back" href="/sheets">表格</a>
+  <input class="sheet-title" id="st-title" value="${escapeAttr(boot.title)}" maxlength="80"${this.canEdit ? '' : ' readonly'} aria-label="表格名称">
   <span class="sheet-save" id="st-save"></span>
   <div class="sheet-space"></div>
   <div class="sheet-peers" id="st-peers"></div>
-  <button class="tb" data-act="versions">版本</button>
-  <button class="tb" data-act="snapshot">存版本</button>
-  <button class="tb" data-act="export">导出 CSV</button>
-  <label class="tb tb-file">导入 CSV<input type="file" accept=".csv,.tsv,.txt" id="st-import" hidden></label>
-  ${boot.owner ? '<button class="tb danger" data-act="trash">删除</button>' : ''}
+  <div class="seg seg-sm" role="tablist" aria-label="视图">
+    <button type="button" role="tab" class="on" aria-selected="true" data-view="grid">表格</button>
+    <button type="button" role="tab" aria-selected="false" data-view="list">列表</button>
+  </div>
+  ${
+    boot.owner
+      ? `<label class="switch sheet-vis" title="公开后任何人都能用链接阅读，内容只读">
+           <input type="checkbox" id="st-vis"${boot.visibility === 'public' ? ' checked' : ''}>
+           <span class="switch-track" aria-hidden="true"></span>
+           <span class="switch-label" id="st-vis-label">${boot.visibility === 'public' ? '公开' : '私密'}</span>
+         </label>`
+      : boot.visibility === 'public'
+        ? '<span class="chip chip-public">公开阅读</span>'
+        : ''
+  }
+  ${
+    this.canEdit ? '<button class="tb" data-act="versions">版本</button>' : ''
+  }
+  <div class="menu-wrap">
+    <button class="tb" data-act="menu" aria-haspopup="true" aria-expanded="false" aria-label="更多操作">更多</button>
+    <div class="menu" id="st-menu" role="menu" hidden>
+      ${
+        this.canEdit
+          ? `<button data-act="snapshot" role="menuitem">存为版本</button>
+      <label class="tb-file menu-item" role="menuitem" tabindex="0">导入 CSV<input type="file" accept=".csv,.tsv,.txt" id="st-import" hidden></label>`
+          : ''
+      }
+      <button data-act="export" role="menuitem">导出 CSV</button>
+      ${boot.owner ? '<button data-act="copy" role="menuitem" hidden>复制链接</button>' : ''}
+      ${boot.owner ? '<hr><button class="is-danger" data-act="trash" role="menuitem">删除表格</button>' : ''}
+    </div>
+  </div>
 </div>
-<div class="sheet-toolbar" id="st-toolbar">
+${
+  this.canEdit
+    ? `<div class="sheet-toolbar" id="st-toolbar">
+  <span class="tb tb-chip" id="fx-name">A1</span>
+  <span class="tb-sep"></span>
   <button class="tb" data-cmd="b" title="加粗 ⌘B"><b>B</b></button>
   <button class="tb" data-cmd="i" title="斜体 ⌘I"><i>I</i></button>
   <button class="tb" data-cmd="u" title="下划线 ⌘U"><u>U</u></button>
@@ -102,15 +147,15 @@ class SheetApp {
   <button class="tb" data-cmd="ha-c" title="居中">中</button>
   <button class="tb" data-cmd="ha-r" title="右对齐">右</button>
   <span class="tb-sep"></span>
-  <label class="tb tb-color">填充<input type="color" data-cmd="bg" value="#fde8c8"></label>
-  <label class="tb tb-color">字色<input type="color" data-cmd="fg" value="#2b2622"></label>
-  <label class="tb tb-color">清除填充<input type="color" data-cmd="bgclear" value="#fffdf9"></label>
+  <label class="swatch" style="--sw:#dce9fb" title="填充色"><i></i><input type="color" data-cmd="bg" value="#dce9fb" aria-label="填充色"></label>
+  <label class="swatch" style="--sw:#1d1c1a" title="字色"><i></i><input type="color" data-cmd="fg" value="#1d1c1a" aria-label="字色"></label>
+  <button class="tb" data-cmd="bg-clear" title="清除填充色">清填充</button>
   <span class="tb-sep"></span>
-  <select class="tb" id="st-fmt">${NUMBER_FORMATS.map(
+  <select class="tb" id="st-fmt" aria-label="数字格式">${NUMBER_FORMATS.map(
     (f) => `<option value="${f.code}">${f.label}</option>`,
   ).join('')}</select>
-  <select class="tb" id="st-insert">
-    <option value="">插入/删除…</option>
+  <select class="tb" id="st-insert" aria-label="插入与结构">
+    <option value="">插入 / 结构…</option>
     <option value="row-ins">插入行</option>
     <option value="row-del">删除行</option>
     <option value="col-ins">插入列</option>
@@ -127,36 +172,51 @@ class SheetApp {
   <button class="tb" data-cmd="redo">重做</button>
 </div>
 <div class="sheet-fx">
-  <span class="fx-name" id="fx-name">A1</span>
   <span class="fx-label">fx</span>
   <input class="fx-input" id="fx-input" placeholder="输入数值或 =公式（支持 SUM / IF / VLOOKUP / TEXTJOIN …）" spellcheck="false">
-</div>
+</div>`
+    : `<div class="sheet-fx">
+  <span class="tb tb-chip" id="fx-name">A1</span>
+  <span class="fx-label">fx</span>
+  <input class="fx-input" id="fx-input" readonly aria-label="单元格内容">
+</div>`
+}
 <div class="sheet-body">
   <div class="sheet-grid" id="st-grid"></div>
+  <div class="sheet-list" id="st-list" hidden></div>
   <aside class="sheet-side" id="st-side" hidden></aside>
 </div>
 <div class="sheet-tabs" id="st-tabs"></div>
-<div class="sheet-status" id="st-status"></div>`;
-    for (const id of ['grid', 'tabs', 'status', 'save', 'peers', 'side', 'title']) {
+<div class="sheet-status" id="st-status" role="status"></div>`;
+    for (const id of ['grid', 'list', 'tabs', 'status', 'save', 'peers', 'side', 'title']) {
       this.els[id] = document.getElementById(`st-${id}`)!;
     }
     this.els.fxName = document.getElementById('fx-name')!;
     this.els.fxInput = document.getElementById('fx-input') as unknown as HTMLElement;
 
     this.els.title.addEventListener('change', () => this.rename());
-    document.getElementById('st-insert')!.addEventListener('change', (e) => {
+    document.getElementById('st-insert')?.addEventListener('change', (e) => {
       this.runInsert((e.target as HTMLSelectElement).value);
       (e.target as HTMLSelectElement).value = '';
     });
-    document.getElementById('st-fmt')!.addEventListener('change', (e) => {
+    document.getElementById('st-fmt')?.addEventListener('change', (e) => {
       this.grid.numberFormat((e.target as HTMLSelectElement).value);
     });
-    document.getElementById('st-import')!.addEventListener('change', (e) => this.importCsv(e));
+    document.getElementById('st-import')?.addEventListener('change', (e) => this.importCsv(e));
+    document.getElementById('st-vis-label') &&
+      document.querySelector<HTMLElement>('[data-act="copy"]')?.toggleAttribute('hidden', boot.visibility !== 'public');
+    document.getElementById('st-vis')?.addEventListener('change', (e) =>
+      this.setVisibility((e.target as HTMLInputElement).checked),
+    );
+    root!.querySelectorAll('[data-view]').forEach((btn) => {
+      btn.addEventListener('click', () => this.setView((btn as HTMLElement).dataset.view!));
+    });
     root!.querySelectorAll('[data-act]').forEach((btn) => {
       btn.addEventListener('click', () => this.act((btn as HTMLElement).dataset.act!));
     });
     const fx = document.getElementById('fx-input') as HTMLInputElement;
-    fx.addEventListener('keydown', (e) => {
+    fx?.addEventListener('keydown', (e) => {
+      if (!this.canEdit) return;
       if (e.key === 'Enter') {
         e.preventDefault();
         this.grid.setFormulaBar(fx.value);
@@ -175,6 +235,7 @@ class SheetApp {
     });
     root!.querySelectorAll<HTMLInputElement>('input[type=color][data-cmd]').forEach((input) => {
       input.addEventListener('input', () => {
+        input.closest<HTMLElement>('.swatch')?.style.setProperty('--sw', input.value);
         const cmd = input.dataset.cmd!;
         if (cmd === 'bgclear') this.grid.applyStyle({ bg: '' });
         else if (cmd === 'bg') this.grid.applyStyle({ bg: input.value });
@@ -185,6 +246,11 @@ class SheetApp {
 
   private bindWindow(): void {
     window.addEventListener('beforeunload', () => this.flush(true));
+    document.addEventListener('click', (e) => {
+      if (!(e.target as HTMLElement).closest('.menu-wrap')) this.menu(false);
+    });
+    const dark = window.matchMedia('(prefers-color-scheme: dark)');
+    dark.addEventListener?.('change', () => this.grid.refreshPalette());
     window.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -200,6 +266,7 @@ class SheetApp {
     if (cmd === 'ha-l') return this.grid.applyStyle({ ha: 'l' });
     if (cmd === 'ha-c') return this.grid.applyStyle({ ha: 'c' });
     if (cmd === 'ha-r') return this.grid.applyStyle({ ha: 'r' });
+    if (cmd === 'bg-clear') return this.grid.applyStyle({ bg: '' });
   }
 
   private runInsert(action: string): void {
@@ -219,34 +286,103 @@ class SheetApp {
     if (action === 'sort-desc') return this.grid.sortSelection(true);
   }
 
+  private setView(view: string): void {
+    const list = view === 'list';
+    this.els.grid.hidden = list;
+    this.els.list.hidden = !list;
+    root!.querySelectorAll<HTMLElement>('[data-view]').forEach((btn) => {
+      const on = btn.dataset.view === view;
+      btn.classList.toggle('on', on);
+      btn.setAttribute('aria-selected', String(on));
+    });
+    if (list) this.list.show();
+    else {
+      this.list.hide();
+      this.grid.refreshPalette();
+      this.grid.focus();
+    }
+  }
+
+  private locate(r: number, c: number): void {
+    this.setView('grid');
+    this.grid.setSelection({ r1: r, c1: c, r2: r, c2: c });
+  }
+
+  private async setVisibility(visibility: boolean): Promise<void> {
+    const res = await this.api<{ ok: boolean; visibility: string }>(
+      'POST',
+      `/sheets/api/sheets/${boot.id}/visibility`,
+      { visibility: visibility ? 'public' : 'private' },
+    );
+    if (!res?.ok) {
+      const box = document.getElementById('st-vis') as HTMLInputElement | null;
+      if (box) box.checked = !visibility;
+      this.setStatus('无法修改可见性', 'bad');
+      return;
+    }
+    boot.visibility = res.visibility as 'private' | 'public';
+    const label = document.getElementById('st-vis-label');
+    if (label) label.textContent = visibility ? '公开' : '私密';
+    document.querySelector<HTMLElement>('[data-act="copy"]')?.toggleAttribute('hidden', !visibility);
+    this.setStatus(visibility ? '已公开，任何人可读' : '已设为私密', 'ok');
+  }
+
+  private menu(open?: boolean): void {
+    const box = document.getElementById('st-menu');
+    const btn = root!.querySelector<HTMLElement>('[data-act="menu"]');
+    if (!box || !btn) return;
+    const show = open ?? box.hidden;
+    box.hidden = !show;
+    btn.setAttribute('aria-expanded', String(show));
+  }
+
   private act(action: string): void {
+    if (action === 'menu') return this.menu();
     if (action === 'versions') return this.toggleSide();
     if (action === 'snapshot') {
       void this.snapshot();
       return;
     }
+    if (action === 'versions' || action === 'snapshot' || action === 'export' || action === 'trash') this.menu(false);
+    if (action === 'copy') {
+      void navigator.clipboard
+        ?.writeText(new URL(`/sheets/${boot.id}`, window.location.href).href)
+        .then(() => this.setStatus('链接已复制', 'ok'))
+        .catch(() => this.setStatus('请从地址栏复制', 'busy'));
+      return;
+    }
     if (action === 'export') {
-      window.location.href = `/app/api/sheets/${boot.id}/export.csv?tab=${encodeURIComponent(tabId(this.doc))}`;
+      window.location.href = `/sheets/api/sheets/${boot.id}/export.csv?tab=${encodeURIComponent(tabId(this.doc))}`;
       return;
     }
     if (action === 'trash') {
       if (!window.confirm('删除这个表格？版本快照一起删除。')) return;
-      void this.api('POST', `/app/api/sheets/${boot.id}/trash`, {}).then(() => {
-        window.location.href = '/app/sheets';
+      void this.api('POST', `/sheets/api/sheets/${boot.id}/trash`, {}).then(() => {
+        window.location.href = '/sheets';
       });
     }
   }
 
   // --- state + sync -------------------------------------------------------
 
+  /** Tab choice is a view setting when the sheet cannot be written. */
+  private selectTab(id: string): void {
+    if (this.canEdit) return void this.commit([{ k: 'active', tab: id }]);
+    applyOps(this.doc, [{ k: 'active', tab: id }]);
+    this.grid.setTab(id);
+    this.renderTabs();
+    this.list.refresh();
+  }
+
   private commit(ops: Op[]): void {
-    if (!ops.length) return;
+    if (!ops.length || !this.canEdit) return;
     const result = applyOps(this.doc, ops);
     this.recalc();
     this.pending.push(...ops);
     this.grid.refresh();
     this.renderTabs();
-    this.setStatus('同步中…', 'busy');
+    this.list.refresh();
+    this.setStatus(this.canEdit ? '同步中…' : '只读', 'ok');
     this.scheduleFlush();
   }
 
@@ -268,7 +404,7 @@ class SheetApp {
     try {
       const res = await this.api<{ ok: boolean; rev: number; stale?: boolean; values?: { tab: string; a1: string; f?: string; v?: unknown }[]; error?: string }>(
         'POST',
-        `/app/api/sheets/${boot.id}/ops`,
+        `/sheets/api/sheets/${boot.id}/ops`,
         { ops, rev: this.rev, clientId: boot.me.clientId, name: boot.me.name },
       );
       if (res?.ok) {
@@ -309,7 +445,7 @@ class SheetApp {
   }
 
   private connect(): void {
-    const url = `/app/api/sheets/${boot.id}/events?clientId=${encodeURIComponent(boot.me.clientId)}&name=${encodeURIComponent(boot.me.name)}`;
+    const url = `/sheets/api/sheets/${boot.id}/events?clientId=${encodeURIComponent(boot.me.clientId)}&name=${encodeURIComponent(boot.me.name)}`;
     this.source = new EventSource(url);
     this.source.addEventListener('ops', (e) => {
       const data = JSON.parse((e as MessageEvent).data) as { ops: Op[]; rev: number };
@@ -318,10 +454,17 @@ class SheetApp {
       this.rev = Math.max(this.rev, data.rev);
       this.grid.refresh();
       this.renderTabs();
+      this.list.refresh();
     });
     this.source.addEventListener('snapshot', () => this.reload());
+    this.source.addEventListener('visibility', (e) => {
+      const data = JSON.parse((e as MessageEvent).data) as { visibility: string };
+      const box = document.getElementById('st-vis') as HTMLInputElement | null;
+      if (box) box.checked = data.visibility === 'public';
+      this.setStatus(data.visibility === 'public' ? '已公开' : '已设为私密', 'ok');
+    });
     this.source.addEventListener('deleted', () => {
-      window.location.href = '/app/sheets';
+      window.location.href = '/sheets';
     });
     this.source.addEventListener('presence', (e) => {
       const data = JSON.parse((e as MessageEvent).data) as { members: Peer[] };
@@ -341,7 +484,7 @@ class SheetApp {
   }
 
   private async reload(): Promise<void> {
-    const res = await this.api<{ doc: SheetDoc; rev: number }>('GET', `/app/api/sheets/${boot.id}`);
+    const res = await this.api<{ doc: SheetDoc; rev: number }>('GET', `/sheets/api/sheets/${boot.id}`);
     if (!res) return;
     this.doc = normalizeDoc(res.doc);
     this.rev = res.rev;
@@ -349,12 +492,13 @@ class SheetApp {
     this.grid.resetHistory();
     this.grid.refresh();
     this.renderTabs();
+    this.list.refresh();
     this.setStatus(`已同步 v${this.rev}`, 'ok');
   }
 
   private sendCursor(): void {
     const sel = this.grid.selection;
-    this.api('POST', `/app/api/sheets/${boot.id}/cursor`, {
+    this.api('POST', `/sheets/api/sheets/${boot.id}/cursor`, {
       clientId: boot.me.clientId,
       selection: { tab: tabId(this.doc), a1: refText(sel.r1, sel.c1), to: refText(sel.r2, sel.c2) },
     }).catch(() => undefined);
@@ -385,11 +529,7 @@ class SheetApp {
       + '<button class="tab tab-add" data-add="1">+</button>';
     this.els.tabs.querySelectorAll('[data-tab]').forEach((btn) => {
       const id = decodeURIComponent((btn as HTMLElement).dataset.tab!);
-      btn.addEventListener('click', () => {
-        this.commit([{ k: 'active', tab: id }]);
-        this.grid.setTab(id);
-        this.renderTabs();
-      });
+      btn.addEventListener('click', () => this.selectTab(id));
       btn.addEventListener('dblclick', () => {
         const name = window.prompt('标签页名称', this.doc.tabs.find((t) => t.id === id)?.name ?? '');
         if (name) this.commit([{ k: 'tab-rename', tab: id, name }]);
@@ -398,6 +538,7 @@ class SheetApp {
     this.els.tabs.querySelector('[data-add]')?.addEventListener('click', () => {
       this.commit([{ k: 'tab-add', name: `Sheet${this.doc.tabs.length + 1}` }]);
     });
+    this.els.tabs.querySelector('[data-add]')?.toggleAttribute('hidden', !this.canEdit);
   }
 
   private renderPeers(): void {
@@ -421,7 +562,7 @@ class SheetApp {
   }
 
   private async loadRevisions(): Promise<void> {
-    const res = await this.api<{ revisions: RevisionInfo[] }>('GET', `/app/api/sheets/${boot.id}/revisions`);
+    const res = await this.api<{ revisions: RevisionInfo[] }>('GET', `/sheets/api/sheets/${boot.id}/revisions`);
     this.revisions = res?.revisions ?? [];
     if (!this.els.side.hidden) this.renderSide();
   }
@@ -468,7 +609,7 @@ ${this.revisions
 
   private async snapshot(): Promise<void> {
     const label = window.prompt('给当前版本起个名字（可选）', '') ?? '';
-    await this.api('POST', `/app/api/sheets/${boot.id}/snapshot`, {
+    await this.api('POST', `/sheets/api/sheets/${boot.id}/snapshot`, {
       label,
       clientId: boot.me.clientId,
       name: boot.me.name,
@@ -482,7 +623,7 @@ ${this.revisions
   private async restore(rev: number): Promise<void> {
     if (!window.confirm(`回滚到 v${rev}？当前内容会先存成一个版本。`)) return;
     await this.flush(false);
-    await this.api('POST', `/app/api/sheets/${boot.id}/restore`, {
+    await this.api('POST', `/sheets/api/sheets/${boot.id}/restore`, {
       rev,
       clientId: boot.me.clientId,
       name: boot.me.name,
@@ -496,7 +637,7 @@ ${this.revisions
     const res = await this.api<{
       ok: boolean;
       diff?: { cells: { tab: string; a1: string; kind: string; before: string; after: string }[]; counts: Record<string, number>; structural: string[]; truncated: boolean };
-    }>('GET', `/app/api/sheets/${boot.id}/diff?from=${rev}`);
+    }>('GET', `/sheets/api/sheets/${boot.id}/diff?from=${rev}`);
     const box = document.getElementById('st-diff');
     if (!box || !res?.diff) return;
     const d = res.diff;
@@ -516,7 +657,7 @@ ${d.cells
   private async rename(): Promise<void> {
     const title = (this.els.title as HTMLInputElement).value.trim();
     if (!title) return;
-    await this.api('POST', `/app/api/sheets/${boot.id}/rename`, { title });
+    await this.api('POST', `/sheets/api/sheets/${boot.id}/rename`, { title });
     document.title = `${title} · 工作台`;
   }
 

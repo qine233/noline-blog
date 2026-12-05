@@ -48,8 +48,20 @@ async function ensureLogin() {
 }
 
 async function authed() {
-  const probe = await req('GET', '/app/api/sheets/nope');
-  return probe.status !== 302;
+  const probe = await req('GET', '/sheets/api/session');
+  return probe.data?.userId !== null;
+}
+
+// Anonymous requests: the front-end surface must work without a session.
+async function anon(method, path, body, raw = false) {
+  const res = await fetch(BASE + path, {
+    method,
+    headers: body ? { 'content-type': 'application/json' } : {},
+    body: body ? JSON.stringify(body) : undefined,
+    redirect: 'manual',
+  });
+  if (raw) return res;
+  return { status: res.status, data: await res.json().catch(() => null) };
 }
 
 function cell(doc, a1, tab = 0) {
@@ -61,11 +73,11 @@ async function main() {
   ok('login', await ensureLogin());
 
   // --- template creation computes formulas server-side ---
-  const created = await req('POST', '/app/api/sheets', { title: 'API 验收表', template: 'budget' });
+  const created = await req('POST', '/sheets/api/sheets', { title: 'API 验收表', template: 'budget' });
   ok('create from template', created.data?.ok === true, JSON.stringify(created.data)?.slice(0, 120));
   const id = created.data.id;
   const tabId = created.data.doc.tabs[0].id;
-  const read = async () => (await req('GET', `/app/api/sheets/${id}`)).data.doc;
+  const read = async () => (await req('GET', `/sheets/api/sheets/${id}`)).data.doc;
 
   let doc = await read();
   ok('SUM computed', cell(doc, 'B7')?.v === 6668, String(cell(doc, 'B7')?.v));
@@ -75,7 +87,7 @@ async function main() {
   ok('styles survive', cell(doc, 'A1')?.s?.b === 1);
 
   // --- ops: edit a cell, dependents must follow ---
-  const edited = await req('POST', `/app/api/sheets/${id}/ops`, {
+  const edited = await req('POST', `/sheets/api/sheets/${id}/ops`, {
     rev: created.data.rev,
     clientId: 'api-check',
     name: 'API 验收',
@@ -87,7 +99,7 @@ async function main() {
   ok('diff column recalculated', Math.abs(cell(doc, 'D3')?.v - (1800 - 3000)) < 1e-9, String(cell(doc, 'D3')?.v));
 
   // --- new formulas, including a function that did not exist before ---
-  const formula = await req('POST', `/app/api/sheets/${id}/ops`, {
+  const formula = await req('POST', `/sheets/api/sheets/${id}/ops`, {
     clientId: 'api-check',
     ops: [
       { k: 'set', tab: tabId, a1: 'H1', v: '最大类目' },
@@ -103,7 +115,7 @@ async function main() {
   ok('concat text', cell(doc, 'H4')?.v === '最大类目-已算', String(cell(doc, 'H4')?.v));
 
   // --- circular reference is contained ---
-  const cyc = await req('POST', `/app/api/sheets/${id}/ops`, {
+  const cyc = await req('POST', `/sheets/api/sheets/${id}/ops`, {
     clientId: 'api-check',
     ops: [
       { k: 'set', tab: tabId, a1: 'J1', f: '=J2+1' },
@@ -114,7 +126,7 @@ async function main() {
   ok('cycle reported, not fatal', cyc.data?.ok === true && cell(doc, 'J1')?.v?.e === '#CYCLE!', JSON.stringify(cell(doc, 'J1')));
 
   // --- structural: insert a row shifts relative references ---
-  const inserted = await req('POST', `/app/api/sheets/${id}/ops`, {
+  const inserted = await req('POST', `/sheets/api/sheets/${id}/ops`, {
     clientId: 'api-check',
     ops: [{ k: 'row-ins', tab: tabId, at: 1, count: 1 }],
   });
@@ -124,18 +136,18 @@ async function main() {
   ok('range grows over inserted row', cell(doc, 'C8')?.f === '=SUM(C2:C7)', String(cell(doc, 'C8')?.f));
 
   // --- a format-only op over the wire must not erase the formula ---
-  await req('POST', `/app/api/sheets/${id}/ops`, {
+  await req('POST', `/sheets/api/sheets/${id}/ops`, {
     clientId: 'api-check',
     ops: [{ k: 'set', tab: tabId, a1: 'M1', f: '=1+1' }],
   });
-  await req('POST', `/app/api/sheets/${id}/ops`, {
+  await req('POST', `/sheets/api/sheets/${id}/ops`, {
     clientId: 'api-check',
     ops: [{ k: 'set', tab: tabId, a1: 'M1', s: { fmt: '0.00', b: 1 } }],
   });
   doc = await read();
   ok('format-only op keeps formula', cell(doc, 'M1')?.f === '=1+1', JSON.stringify(cell(doc, 'M1')));
   ok('format-only op keeps value', cell(doc, 'M1')?.v === 2, JSON.stringify(cell(doc, 'M1')));
-  await req('POST', `/app/api/sheets/${id}/ops`, {
+  await req('POST', `/sheets/api/sheets/${id}/ops`, {
     clientId: 'api-check',
     ops: [{ k: 'set', tab: tabId, a1: 'M1', v: null }],
   });
@@ -143,40 +155,40 @@ async function main() {
   ok('null value clears formula too', cell(doc, 'M1')?.f === undefined, JSON.stringify(cell(doc, 'M1')));
 
   // --- version management ---
-  const revs1 = await req('GET', `/app/api/sheets/${id}/revisions`);
+  const revs1 = await req('GET', `/sheets/api/sheets/${id}/revisions`);
   ok('revisions listed', Array.isArray(revs1.data?.revisions) && revs1.data.revisions.length >= 1, JSON.stringify(revs1.data?.revisions?.[0]));
 
-  const snap = await req('POST', `/app/api/sheets/${id}/snapshot`, { label: '验收检查点', clientId: 'api-check' });
+  const snap = await req('POST', `/sheets/api/sheets/${id}/snapshot`, { label: '验收检查点', clientId: 'api-check' });
   ok('manual snapshot', snap.data?.ok === true);
-  const revs2 = await req('GET', `/app/api/sheets/${id}/revisions`);
+  const revs2 = await req('GET', `/sheets/api/sheets/${id}/revisions`);
   const named = revs2.data.revisions.find((r) => r.label === '验收检查点');
   ok('named revision stored', !!named, JSON.stringify(revs2.data.revisions.map((r) => [r.rev, r.label])));
 
   const before = await read();
-  await req('POST', `/app/api/sheets/${id}/ops`, {
+  await req('POST', `/sheets/api/sheets/${id}/ops`, {
     clientId: 'api-check',
     ops: [{ k: 'set', tab: tabId, a1: 'C3', v: 1 }],
   });
-  const diff = await req('GET', `/app/api/sheets/${id}/diff?from=${named.rev}`);
+  const diff = await req('GET', `/sheets/api/sheets/${id}/diff?from=${named.rev}`);
   ok('diff finds the change', diff.data?.diff?.cells?.some((c) => c.a1 === 'C3') === true, JSON.stringify(diff.data?.diff?.counts));
 
-  const restored = await req('POST', `/app/api/sheets/${id}/restore`, { rev: named.rev, clientId: 'api-check' });
+  const restored = await req('POST', `/sheets/api/sheets/${id}/restore`, { rev: named.rev, clientId: 'api-check' });
   ok('restore ok', restored.data?.ok === true, JSON.stringify(restored.data));
   const after = await read();
   ok('value back after restore', after.tabs[0].cells.C3?.v === 3200, String(after.tabs[0].cells.C3?.v));
-  ok('restore keeps history', (await req('GET', `/app/api/sheets/${id}/revisions`)).data.revisions.some((r) => r.source === 'restore'));
+  ok('restore keeps history', (await req('GET', `/sheets/api/sheets/${id}/revisions`)).data.revisions.some((r) => r.source === 'restore'));
   void before;
 
   // --- csv export ---
-  const csv = await req('GET', `/app/api/sheets/${id}/export.csv`, null, true);
+  const csv = await req('GET', `/sheets/api/sheets/${id}/export.csv`, null, true);
   const text = await csv.text();
   ok('csv export', csv.status === 200 && text.includes('类目') && text.includes('房租'), text.slice(0, 60));
-  const csvF = await (await req('GET', `/app/api/sheets/${id}/export.csv?formulas=1`, null, true)).text();
+  const csvF = await (await req('GET', `/sheets/api/sheets/${id}/export.csv?formulas=1`, null, true)).text();
   ok('csv keeps formulas', csvF.includes('=SUM('), csvF.slice(0, 60));
 
   // --- realtime channel ---
   const ctrl = new AbortController();
-  const stream = await fetch(BASE + `/app/api/sheets/${id}/events?clientId=watcher&name=watcher`, {
+  const stream = await fetch(BASE + `/sheets/api/sheets/${id}/events?clientId=watcher&name=watcher`, {
     headers: { cookie },
     signal: ctrl.signal,
   });
@@ -193,7 +205,7 @@ async function main() {
     }
   })();
   await new Promise((r) => setTimeout(r, 400));
-  await req('POST', `/app/api/sheets/${id}/ops`, {
+  await req('POST', `/sheets/api/sheets/${id}/ops`, {
     clientId: 'editor-2',
     name: '第二个人',
     ops: [{ k: 'set', tab: tabId, a1: 'K1', v: '实时到达' }],
@@ -204,7 +216,7 @@ async function main() {
   ok('SSE greets with presence', received.includes('event: hello'));
 
   // --- input hardening ---
-  const junk = await req('POST', `/app/api/sheets/${id}/ops`, {
+  const junk = await req('POST', `/sheets/api/sheets/${id}/ops`, {
     clientId: 'api-check',
     ops: [
       { k: 'set', tab: tabId, a1: 'A1', v: 'x'.repeat(50000) },
@@ -219,6 +231,46 @@ async function main() {
   ok('value clamped to 20k', String(doc.tabs[0].cells.A1?.v ?? '').length <= 20000);
   ok('junk ops leave the sheet usable', Object.keys(doc.tabs[0].cells).length > 20, String(Object.keys(doc.tabs[0].cells).length));
   ok('column width clamped', doc.tabs[0].widths['0'] <= 600, JSON.stringify(doc.tabs[0].widths));
+
+  // --- front-end surface, visibility, and the record list write path ---
+  const legacy = await req('GET', '/app', null, true);
+  ok('back-office path forwards to the front', legacy.status === 302 && (legacy.headers.get('location') ?? '').startsWith('/sheets'), String(legacy.headers.get('location')));
+  ok('sheets page serves without a session', (await anon('GET', '/sheets', undefined, true)).status === 200);
+  ok('sheets are private by default', (await req('GET', `/sheets/api/sheets/${id}`)).data?.visibility === 'private');
+
+  ok('private sheet hides data from strangers', (await anon('GET', `/sheets/api/sheets/${id}`)).status === 401);
+  const lockedPage = await anon('GET', `/sheets/${id}`, undefined, true);
+  ok('private page asks strangers to sign in', lockedPage.status === 302 && (lockedPage.headers.get('location') ?? '').includes('/admin/login'), String(lockedPage.status));
+
+  const toPublic = await req('POST', `/sheets/api/sheets/${id}/visibility`, { visibility: 'public' });
+  ok('owner can publish', toPublic.data?.ok === true && toPublic.data.visibility === 'public');
+  const openRead = await anon('GET', `/sheets/api/sheets/${id}`);
+  ok('public sheet is readable anonymously', openRead.status === 200 && openRead.data?.canEdit === false && openRead.data?.me === null);
+  const openPage = await anon('GET', `/sheets/${id}`, undefined, true);
+  const pageHtml = await openPage.text();
+  ok('public page renders the read-only shell', openPage.status === 200 && pageHtml.includes('read-only'));
+  ok('public page carries a no-JS table', pageHtml.includes('record-table'));
+  ok('anonymous writes are refused', (await anon('POST', `/sheets/api/sheets/${id}/ops`, { clientId: 'x', ops: [{ k: 'set', tab: tabId, a1: 'A1', v: '入侵' }] })).status === 401);
+  ok('anonymous history is refused', (await anon('GET', `/sheets/api/sheets/${id}/revisions`)).status === 401);
+  ok('anonymous csv export works', (await anon('GET', `/sheets/api/sheets/${id}/export.csv`, undefined, true)).status === 200);
+  const gallery = await anon('GET', '/sheets?scope=public', undefined, true);
+  ok('published sheet shows in the public gallery', (await gallery.text()).includes('API 验收表'));
+
+  // The list view appends a record with a paste op and removes it with row-del.
+  const recordRow = 40;
+  const appended = await req('POST', `/sheets/api/sheets/${id}/ops`, {
+    clientId: 'list-view',
+    ops: [{ k: 'paste', tab: tabId, to: `A${recordRow + 1}`, rows: [['新记录', 11, 22]] }],
+  });
+  ok('list view appends a record', appended.data?.ok === true);
+  doc = await read();
+  ok('record lands in the grid', cell(doc, `A${recordRow + 1}`)?.v === '新记录' && cell(doc, `C${recordRow + 1}`)?.v === 22);
+  ok('deleting a record works', (await req('POST', `/sheets/api/sheets/${id}/ops`, { clientId: 'list-view', ops: [{ k: 'row-del', tab: tabId, at: recordRow, count: 1 }] })).data?.ok === true);
+  doc = await read();
+  ok('row delete clears the record', cell(doc, `A${recordRow + 1}`) === undefined, JSON.stringify(cell(doc, `A${recordRow + 1}`)));
+
+  ok('owner can revoke a share', (await req('POST', `/sheets/api/sheets/${id}/visibility`, { visibility: 'private' })).data?.visibility === 'private');
+  ok('revoked sheet is hidden again', (await anon('GET', `/sheets/api/sheets/${id}`)).status === 401);
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

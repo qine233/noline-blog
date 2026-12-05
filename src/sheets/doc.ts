@@ -542,15 +542,13 @@ function writeCell(
     if (f === null || f === '') delete cell.f;
     else cell.f = f.slice(0, 8000);
   }
+  // A literal replaces the formula; an explicit null clears the content. A value
+  // sent next to a formula is only the cached result, so the formula survives.
+  const setsFormula = f !== undefined && f !== null && f !== '';
   if (v !== undefined) {
-    // Writing a literal replaces the formula; null clears the content.
-    if (v === null || v === '') {
-      delete cell.v;
-      delete cell.f;
-    } else {
-      cell.v = v;
-      delete cell.f;
-    }
+    if (v === null || v === '') delete cell.v;
+    else cell.v = v;
+    if (!setsFormula) delete cell.f;
   }
   if (s !== undefined) {
     if (s === null) delete cell.s;

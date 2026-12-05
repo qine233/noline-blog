@@ -7,7 +7,7 @@ import { Hono } from 'hono';
 import type { AppEnv } from './types.js';
 import { publicRoutes } from './routes/public.js';
 import { adminRoutes } from './routes/admin.js';
-import { appRoutes } from './routes/app.js';
+import { sheetsRoutes } from './routes/sheets.js';
 import { userCount } from './db.js';
 import { layout } from './render.js';
 import { getActiveTheme } from './theme/store.js';
@@ -17,7 +17,7 @@ const app = new Hono<AppEnv>();
 
 app.route('/', publicRoutes);
 app.route('/', adminRoutes);
-app.route('/', appRoutes);
+app.route('/', sheetsRoutes);
 
 // Load enabled plugins before serving; this also mounts their routes.
 await reloadPlugins(app);
@@ -32,8 +32,8 @@ app.get('/style.css', (c) =>
   c.text(adminCss, 200, { 'Content-Type': 'text/css; charset=utf-8' }),
 );
 
-app.get('/app.css', (c) => {
-  const file = path.join(process.cwd(), 'public', 'app.css');
+app.get('/sheets.css', (c) => {
+  const file = path.join(process.cwd(), 'public', 'sheets.css');
   const body = existsSync(file) ? readFileSync(file, 'utf8') : '';
   return c.text(body, 200, { 'Content-Type': 'text/css; charset=utf-8' });
 });
@@ -65,6 +65,13 @@ app.get('/uploads/:name', (c) => {
 });
 
 app.get('/healthz', (c) => c.text('ok'));
+
+// The spreadsheet moved out of the back-office area onto the front-end.
+app.get('/app', (c) => c.redirect('/sheets', 302));
+app.get('/app/sheets', (c) => c.redirect('/sheets', 302));
+app.get('/app/sheets/:id', (c) =>
+  c.redirect(`/sheets/${encodeURIComponent(c.req.param('id'))}`, 302),
+);
 
 app.notFound((c) =>
   c.html(layout('未找到', '<p class="empty">页面不存在。</p>'), 404),

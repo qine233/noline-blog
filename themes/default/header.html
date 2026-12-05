@@ -16,6 +16,7 @@
     </div>
     <nav class="site-nav">
       <a href="/">首页</a>
+      <a href="/sheets">表格</a>
       {{#if authed}}<a href="/admin">后台</a><form method="post" action="/admin/logout" class="inline"><button type="submit" class="linklike">退出</button></form>{{else}}<a href="/admin/login">登录</a>{{/if}}
     </nav>
   </div>

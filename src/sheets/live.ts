@@ -14,9 +14,10 @@ export type ServerEvent =
   | { t: 'presence'; members: Member[] }
   | { t: 'snapshot'; rev: number; reason: string }
   | { t: 'revision'; rev: number; label: string; source: string }
+  | { t: 'visibility'; visibility: 'private' | 'public' }
   | { t: 'deleted' };
 
-const PALETTE = ['#b45309', '#2f6f4f', '#7c3aed', '#0f766e', '#b91c1c', '#a16207', '#1d4ed8'];
+const PALETTE = ['#0a5bd0', '#1f7a4d', '#6b3fa0', '#0f6f74', '#b0245e', '#8a5000', '#4b5563'];
 
 export function colorFor(clientId: string): string {
   let h = 0;

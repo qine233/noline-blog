@@ -12,7 +12,7 @@
   <div class="wrap">
     <a class="logo" href="/">{{site.title}}</a>
     {{#if config.show_tagline}}{{#if site.tagline}}<span class="tagline">{{site.tagline}}</span>{{/if}}{{/if}}
-    <nav class="nav">{{#if authed}}<a href="/admin">后台</a>{{else}}<a href="/admin/login">登录</a>{{/if}}</nav>
+    <nav class="nav"><a href="/sheets">表格</a>{{#if authed}}<a href="/admin">后台</a>{{else}}<a href="/admin/login">登录</a>{{/if}}</nav>
   </div>
 </header>
 <main class="wrap">

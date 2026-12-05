@@ -11,20 +11,59 @@ export interface GridHost {
   onCursor(rect: Rect | null): void;
   confirm(message: string): boolean;
   username(): string;
+  editable(): boolean;
+  /** Called when a read-only sheet gets an editing gesture. */
+  onLocked?(): void;
   peers(): { clientId: string; name: string; color: string; selection: { tab: string; a1: string; to?: string } | null }[];
 }
 
 const COL_W = 104;
-const ROW_H = 26;
-const HEAD_W = 46;
-const HEAD_H = 26;
-const FONT = '13px system-ui, -apple-system, "PingFang SC", sans-serif';
-const BOLD = '600 13px system-ui, -apple-system, "PingFang SC", sans-serif';
+const ROW_H = 28;
+const HEAD_W = 52;
+const HEAD_H = 28;
 const HANDLE = 7;
 
 interface Metrics {
   xs: number[];
   ys: number[];
+}
+
+/** Canvas colours come from the same custom properties the DOM uses. */
+interface Palette {
+  surface: string;
+  line: string;
+  ink: string;
+  muted: string;
+  head: string;
+  headLine: string;
+  headActive: string;
+  headActiveInk: string;
+  accent: string;
+  accentSoft: string;
+  danger: string;
+  font: string;
+  bold: string;
+}
+
+function palette(): Palette {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+  const stack = '-apple-system, "SF Pro Text", system-ui, "PingFang SC", sans-serif';
+  return {
+    surface: v('--grid-surface', '#ffffff'),
+    line: v('--grid-line', '#e6e3de'),
+    ink: v('--grid-ink', '#1d1c1a'),
+    muted: v('--label-secondary', '#6b6760'),
+    head: v('--grid-head', '#f2f0ed'),
+    headLine: v('--grid-head-line', '#ddd9d3'),
+    headActive: v('--grid-head-active', '#e6e3de'),
+    headActiveInk: v('--grid-head-active-ink', '#1d1c1a'),
+    accent: v('--accent', '#0a5bd0'),
+    accentSoft: v('--accent-soft', 'rgba(10, 91, 208, 0.10)'),
+    danger: v('--danger', '#c9252d'),
+    font: `14px ${stack}`,
+    bold: `600 14px ${stack}`,
+  };
 }
 
 export class Grid {
@@ -45,6 +84,7 @@ export class Grid {
   private clipboard: { rows: (string | number | boolean | null)[][]; cut: Rect | null; doc: SheetTab } | null = null;
   private raf = 0;
   private hover: { r: number; c: number } | null = null;
+  private pal: Palette = palette();
 
   constructor(private wrap: HTMLElement, private host: GridHost) {
     const canvas = document.createElement('canvas');
@@ -59,6 +99,18 @@ export class Grid {
 
   private get canvas(): HTMLCanvasElement {
     return this.wrap.querySelector('canvas.sheet-canvas') as HTMLCanvasElement;
+  }
+
+  /** Selection and scrolling stay available in a read-only sheet; nothing below writes. */
+  private emit(ops: Op[]): void {
+    if (!ops.length || !this.host.editable()) return;
+    this.host.commit(ops);
+  }
+
+  /** Re-read the design tokens, for example after the appearance changed. */
+  refreshPalette(): void {
+    this.pal = palette();
+    this.invalidate();
   }
 
   private tab(): SheetTab {
@@ -189,7 +241,7 @@ export class Grid {
     const w = canvas.width / this.dpr;
     const h = canvas.height / this.dpr;
     ctx.clearRect(0, 0, w, h);
-    ctx.fillStyle = '#fffdf9';
+    ctx.fillStyle = this.pal.surface;
     ctx.fillRect(0, 0, w, h);
 
     const frozenRows = Math.min(tab.frozen.r, tab.rows - 1);
@@ -301,9 +353,9 @@ export class Grid {
   ): void {
     const { x: left, y: top, w: cw, h: ch } = box;
     const cell = tab.cells[key(r, c)];
-    ctx.fillStyle = cell?.s?.bg ?? '#fffdf9';
+    ctx.fillStyle = cell?.s?.bg ?? this.pal.surface;
     ctx.fillRect(left, top, cw, ch);
-    ctx.strokeStyle = '#eee3d2';
+    ctx.strokeStyle = this.pal.line;
     ctx.lineWidth = 1;
     ctx.strokeRect(left + 0.5, top + 0.5, cw - 1, ch - 1);
     if (!cell) return;
@@ -312,8 +364,8 @@ export class Grid {
     if (!label) return;
 
     const pad = 5;
-    ctx.font = cell.s?.b ? BOLD : FONT;
-    ctx.fillStyle = isErrorValue(cell.v) ? '#b3261e' : cell.s?.fg ?? '#2b2622';
+    ctx.font = cell.s?.b ? this.pal.bold : this.pal.font;
+    ctx.fillStyle = isErrorValue(cell.v) ? this.pal.danger : cell.s?.fg ?? this.pal.ink;
     ctx.textBaseline = 'middle';
     const align = cell.s?.ha ?? (typeof cell.v === 'number' ? 'r' : typeof cell.v === 'string' ? 'l' : 'c');
     ctx.textAlign = align === 'c' ? 'center' : align === 'r' ? 'right' : 'left';
@@ -347,10 +399,10 @@ export class Grid {
 
 
   private paintHeads(ctx: CanvasRenderingContext2D, tab: SheetTab, w: number, h: number, fr: number, fc: number): void {
-    ctx.fillStyle = '#f6efe4';
+    ctx.fillStyle = this.pal.head;
     ctx.fillRect(0, 0, HEAD_W, h);
     ctx.fillRect(0, 0, w, HEAD_H);
-    ctx.strokeStyle = '#e4d7c2';
+    ctx.strokeStyle = this.pal.headLine;
     ctx.beginPath();
     ctx.moveTo(HEAD_W + 0.5, 0);
     ctx.lineTo(HEAD_W + 0.5, h);
@@ -369,11 +421,11 @@ export class Grid {
       const cw = this.width(c);
       if (x + cw < HEAD_W) continue;
       const inside = this.sel.c1 <= c && c <= this.sel.c2;
-      ctx.fillStyle = inside ? '#f0dcb8' : '#f6efe4';
+      ctx.fillStyle = inside ? this.pal.headActive : this.pal.head;
       ctx.fillRect(Math.max(HEAD_W, x), 0, cw, HEAD_H);
-      ctx.fillStyle = inside ? '#7a4a12' : '#8a7f72';
+      ctx.fillStyle = inside ? this.pal.headActiveInk : this.pal.muted;
       ctx.fillText(colName(c), x + cw / 2, HEAD_H / 2);
-      ctx.strokeStyle = '#e4d7c2';
+      ctx.strokeStyle = this.pal.headLine;
       ctx.strokeRect(x + 0.5, 0.5, cw - 1, HEAD_H - 1);
     }
     const r0 = this.firstVisibleY();
@@ -383,16 +435,16 @@ export class Grid {
       const rh = this.height(r);
       if (y + rh < HEAD_H) continue;
       const inside = this.sel.r1 <= r && r <= this.sel.r2;
-      ctx.fillStyle = inside ? '#f0dcb8' : '#f6efe4';
+      ctx.fillStyle = inside ? this.pal.headActive : this.pal.head;
       ctx.fillRect(0, Math.max(HEAD_H, y), HEAD_W, rh);
-      ctx.fillStyle = inside ? '#7a4a12' : '#8a7f72';
+      ctx.fillStyle = inside ? this.pal.headActiveInk : this.pal.muted;
       ctx.fillText(String(r + 1), HEAD_W / 2, y + rh / 2);
-      ctx.strokeStyle = '#e4d7c2';
+      ctx.strokeStyle = this.pal.headLine;
       ctx.strokeRect(0.5, y + 0.5, HEAD_W - 1, rh - 1);
     }
-    ctx.fillStyle = '#f0e6d6';
+    ctx.fillStyle = this.pal.head;
     ctx.fillRect(0, 0, HEAD_W, HEAD_H);
-    ctx.strokeStyle = '#e4d7c2';
+    ctx.strokeStyle = this.pal.headLine;
     ctx.strokeRect(0.5, 0.5, HEAD_W - 1, HEAD_H - 1);
   }
 
@@ -413,10 +465,10 @@ export class Grid {
     const last = this.cellBox(sel.r2, sel.c2, tab);
     ctx.strokeRect(first.x + 0.5, first.y + 0.5, last.x + last.w - first.x - 1, last.y + last.h - first.y - 1);
     const active = this.cellBox(this.anchor.r, this.anchor.c, tab);
-    ctx.strokeStyle = '#b45309';
+    ctx.strokeStyle = this.pal.accent;
     ctx.lineWidth = 1.6;
     ctx.strokeRect(active.x + 0.5, active.y + 0.5, active.w - 1, active.h - 1);
-    ctx.fillStyle = '#b45309';
+    ctx.fillStyle = this.pal.accent;
     ctx.fillRect(active.x + active.w - HANDLE / 2 - 1, active.y + active.h - HANDLE / 2 - 1, HANDLE, HANDLE);
     ctx.restore();
   }
@@ -443,7 +495,7 @@ export class Grid {
       const label = peer.name || '协作者';
       const tw = ctx.measureText(label).width + 8;
       ctx.fillRect(a.x, Math.max(HEAD_H, a.y - 15), tw, 15);
-      ctx.fillStyle = '#fffdf9';
+      ctx.fillStyle = this.pal.surface;
       ctx.fillText(label, a.x + 4, Math.max(HEAD_H, a.y - 1));
       ctx.restore();
     }
@@ -570,14 +622,14 @@ export class Grid {
     if (this.dragging === 'col') {
       const index = this.sel.c1;
       const size = Math.max(28, Math.round(x - (this.xOf(index) - this.scrollX)));
-      this.host.commit([{ k: 'dim', tab: tab.id, axis: 'w', at: index, size }]);
+      this.emit([{ k: 'dim', tab: tab.id, axis: 'w', at: index, size }]);
       this.rebuildMetrics();
       return;
     }
     if (this.dragging === 'row') {
       const index = this.sel.r1;
       const size = Math.max(20, Math.round(y - (this.yOf(index) - this.scrollY)));
-      this.host.commit([{ k: 'dim', tab: tab.id, axis: 'h', at: index, size }]);
+      this.emit([{ k: 'dim', tab: tab.id, axis: 'h', at: index, size }]);
       this.rebuildMetrics();
       return;
     }
@@ -681,7 +733,7 @@ export class Grid {
         } as Op);
       }
     }
-    if (ops.length) this.host.commit(ops.slice(0, 5000));
+    if (ops.length) this.emit(ops.slice(0, 5000));
     this.sel = target;
     this.invalidate();
   }
@@ -689,6 +741,10 @@ export class Grid {
   // --- editing ------------------------------------------------------------
 
   beginEdit(prefill?: string): void {
+    if (!this.host.editable()) {
+      this.host.onLocked?.();
+      return;
+    }
     const tab = this.tab();
     const { r, c } = this.anchor;
     if (r >= tab.rows || c >= tab.cols) return;
@@ -992,7 +1048,7 @@ export class Grid {
     this.undo.push({ ops: [op], inverse: [inverse] });
     if (this.undo.length > 500) this.undo.shift();
     this.redo = [];
-    this.host.commit([op]);
+    this.emit([op]);
   }
 
   private batch(ops: Op[], inverses: Op[]): void {
@@ -1000,7 +1056,7 @@ export class Grid {
     this.undo.push({ ops, inverse: inverses });
     if (this.undo.length > 200) this.undo.shift();
     this.redo = [];
-    this.host.commit(ops);
+    this.emit(ops);
   }
 
   private snapshotRect(rect: Rect, what: 'content' | 'format' | 'all' = 'all'): Op[] {
@@ -1026,14 +1082,14 @@ export class Grid {
     const step = this.undo.pop();
     if (!step) return;
     this.redo.push(step);
-    this.host.commit(step.inverse);
+    this.emit(step.inverse);
   }
 
   redoStep(): void {
     const step = this.redo.pop();
     if (!step) return;
     this.undo.push(step);
-    this.host.commit(step.ops);
+    this.emit(step.ops);
   }
 
   clearSelection(): void {
@@ -1085,25 +1141,25 @@ export class Grid {
     const rect = norm(this.sel);
     if (rect.r1 === rect.r2 && rect.c1 === rect.c2) return;
     const tab = this.tab();
-    this.host.commit([{ k: 'merge', tab: tab.id, from: refText(rect.r1, rect.c1), to: refText(rect.r2, rect.c2) }]);
+    this.emit([{ k: 'merge', tab: tab.id, from: refText(rect.r1, rect.c1), to: refText(rect.r2, rect.c2) }]);
   }
 
   splitSelection(): void {
     const rect = norm(this.sel);
     const tab = this.tab();
-    this.host.commit([{ k: 'unmerge', tab: tab.id, from: `${refText(rect.r1, rect.c1)}:${refText(rect.r2, rect.c2)}` }]);
+    this.emit([{ k: 'unmerge', tab: tab.id, from: `${refText(rect.r1, rect.c1)}:${refText(rect.r2, rect.c2)}` }]);
   }
 
   freezeHere(): void {
     const tab = this.tab();
     const sel = norm(this.sel);
-    this.host.commit([{ k: 'freeze', tab: tab.id, r: sel.r2, c: sel.c2 }]);
+    this.emit([{ k: 'freeze', tab: tab.id, r: sel.r2, c: sel.c2 }]);
   }
 
   insertRow(above = true): void {
     const tab = this.tab();
     const at = norm(this.sel).r1 + (above ? 0 : 1);
-    this.host.commit([{ k: 'row-ins', tab: tab.id, at, count: Math.max(1, norm(this.sel).r2 - norm(this.sel).r1 + 1) }]);
+    this.emit([{ k: 'row-ins', tab: tab.id, at, count: Math.max(1, norm(this.sel).r2 - norm(this.sel).r1 + 1) }]);
     this.rebuildMetrics();
   }
 
@@ -1111,14 +1167,14 @@ export class Grid {
     const tab = this.tab();
     const rect = norm(this.sel);
     if (!this.host.confirm(`删除第 ${rect.r1 + 1}-${rect.r2 + 1} 行？`)) return;
-    this.host.commit([{ k: 'row-del', tab: tab.id, at: rect.r1, count: rect.r2 - rect.r1 + 1 }]);
+    this.emit([{ k: 'row-del', tab: tab.id, at: rect.r1, count: rect.r2 - rect.r1 + 1 }]);
     this.rebuildMetrics();
   }
 
   insertCol(): void {
     const tab = this.tab();
     const rect = norm(this.sel);
-    this.host.commit([{ k: 'col-ins', tab: tab.id, at: rect.c1, count: rect.c2 - rect.c1 + 1 }]);
+    this.emit([{ k: 'col-ins', tab: tab.id, at: rect.c1, count: rect.c2 - rect.c1 + 1 }]);
     this.rebuildMetrics();
   }
 
@@ -1126,7 +1182,7 @@ export class Grid {
     const tab = this.tab();
     const rect = norm(this.sel);
     if (!this.host.confirm(`删除第 ${colName(rect.c1)}-${colName(rect.c2)} 列？`)) return;
-    this.host.commit([{ k: 'col-del', tab: tab.id, at: rect.c1, count: rect.c2 - rect.c1 + 1 }]);
+    this.emit([{ k: 'col-del', tab: tab.id, at: rect.c1, count: rect.c2 - rect.c1 + 1 }]);
     this.rebuildMetrics();
   }
 

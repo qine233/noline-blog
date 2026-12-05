@@ -270,6 +270,21 @@ check('variadic', valueOf(d, 'B44'), 11);
   check('null clears content', [tab.cells.B1.f, tab.cells.B1.v], [undefined, undefined]);
 }
 
+// --- an editor commit sends the formula together with a cleared cache ---
+{
+  const doc = createDoc();
+  const tab = doc.tabs[0];
+  applyOps(doc, [
+    { k: 'set', tab: tab.id, a1: 'A1', v: 2 },
+    { k: 'set', tab: tab.id, a1: 'B1', v: 999 },
+  ]);
+  applyOps(doc, [{ k: 'set', tab: tab.id, a1: 'B1', f: '=A1*3', v: null }]);
+  new Calculator(doc).recomputeAll();
+  check('formula with null cache', [tab.cells.B1?.f, tab.cells.B1?.v], ['=A1*3', 6]);
+  applyOps(doc, [{ k: 'set', tab: tab.id, a1: 'B1', f: null, v: 5 }]);
+  check('literal with null formula', [tab.cells.B1?.f, tab.cells.B1?.v], [undefined, 5]);
+}
+
 // --- merge / style / clear ---
 {
   const doc = createDoc();

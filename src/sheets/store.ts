@@ -35,12 +35,23 @@ CREATE INDEX IF NOT EXISTS idx_sheets_owner ON sheets(owner_id, deleted_at);
 CREATE INDEX IF NOT EXISTS idx_revisions_sheet ON sheet_revisions(sheet_id, rev DESC);
 `);
 
+// Sheets created before visibility existed are private.
+{
+  const cols = (db.prepare('PRAGMA table_info(sheets)').all() as { name: string }[]).map((c) => c.name);
+  if (!cols.includes('visibility')) {
+    db.exec("ALTER TABLE sheets ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'");
+  }
+}
+
+export type Visibility = 'private' | 'public';
+
 export interface SheetRow {
   id: string;
   title: string;
   owner_id: number;
   rev: number;
   summary: string;
+  visibility: Visibility;
   created_at: string;
   updated_at: string;
 }
@@ -86,13 +97,18 @@ export function newSheetId(): string {
   return `s${Date.now().toString(36)}${randomBytes(3).toString('hex')}`;
 }
 
-export function createSheet(title: string, ownerId: number, doc?: SheetDoc): string {
+export function createSheet(
+  title: string,
+  ownerId: number,
+  doc?: SheetDoc,
+  visibility: Visibility = 'private',
+): string {
   const id = newSheetId();
   const body = doc ?? createDoc();
   new Calculator(body).recomputeAll();
   db.prepare(
-    'INSERT INTO sheets (id, title, owner_id, data, summary, rev) VALUES (?, ?, ?, ?, ?, 1)',
-  ).run(id, title || '未命名表格', ownerId, encode(body), summarize(body));
+    'INSERT INTO sheets (id, title, owner_id, data, summary, rev, visibility) VALUES (?, ?, ?, ?, ?, 1, ?)',
+  ).run(id, title || '未命名表格', ownerId, encode(body), summarize(body), visibility);
   addRevision(id, body, ownerId, 'import', '初始版本');
   return id;
 }
@@ -225,6 +241,12 @@ export function trashSheet(id: string): void {
   db.prepare("UPDATE sheets SET deleted_at = datetime('now') WHERE id = ?").run(id);
 }
 
+export function setSheetVisibility(id: string, visibility: Visibility): void {
+  db.prepare(
+    "UPDATE sheets SET visibility = ?, updated_at = datetime('now') WHERE id = ?",
+  ).run(visibility, id);
+}
+
 export function deleteSheetPermanently(id: string): void {
   db.prepare('DELETE FROM sheet_revisions WHERE sheet_id = ?').run(id);
   db.prepare('DELETE FROM sheets WHERE id = ?').run(id);
@@ -259,8 +281,45 @@ export function listSheets(ownerId?: number, q?: string): SheetSummary[] {
   });
 }
 
-export function sheetStats(): { sheets: number; revisions: number; bytes: number } {
-  const s = db.prepare('SELECT COUNT(*) AS c FROM sheets WHERE deleted_at IS NULL').get() as { c: number };
+/** Only the owner edits; a public sheet is readable by anyone, including anonymous visitors. */
+export function accessFor(
+  row: SheetRow,
+  userId: number | null,
+): { canView: boolean; canEdit: boolean } {
+  const mine = userId !== null && row.owner_id === userId;
+  return { canView: mine || row.visibility === 'public', canEdit: mine };
+}
+
+export function listPublicSheets(q?: string): (SheetSummary & { owner: string })[] {
+  const where = ["deleted_at IS NULL", "visibility = 'public'"];
+  const params: (string | number)[] = [];
+  if (q) {
+    where.push('title LIKE ?');
+    params.push(`%${q}%`);
+  }
+  const rows = db
+    .prepare(
+      `SELECT s.*, u.username AS owner_name FROM sheets s LEFT JOIN users u ON u.id = s.owner_id
+       WHERE ${where.join(' AND ')} ORDER BY s.updated_at DESC, s.id DESC LIMIT 200`,
+    )
+    .all(...params) as unknown as (SheetRow & { owner_name: string | null })[];
+  return rows.map((r) => {
+    let parsed: { tabs?: { name: string; cells: number }[]; cells?: number } = {};
+    try {
+      parsed = JSON.parse(r.summary || '{}');
+    } catch {
+      parsed = {};
+    }
+    return {
+      ...r,
+      cells: parsed.cells ?? 0,
+      tabs: parsed.tabs ?? [],
+      owner: r.owner_name ?? '站点',
+    };
+  });
+}
+
+export function sheetStats(): { sheets: number; revisions: number; bytes: number } {  const s = db.prepare('SELECT COUNT(*) AS c FROM sheets WHERE deleted_at IS NULL').get() as { c: number };
   const r = db
     .prepare(
       `SELECT COUNT(*) AS c, COALESCE(SUM(bytes), 0) AS b FROM sheet_revisions

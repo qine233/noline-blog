@@ -33,7 +33,7 @@ async function create(template: string, title: string): Promise<void> {
 }
 
 document.querySelectorAll<HTMLInputElement>('[data-vis]').forEach((box) => {
-  const row = box.closest<HTMLElement>('.docrow');
+  const row = box.closest<HTMLElement>('.doccard');
   box.addEventListener('change', async () => {
     const res = await fetch(`${api}/${encodeURIComponent(box.dataset.vis!)}/visibility`, {
       method: 'POST',
@@ -52,8 +52,8 @@ document.querySelectorAll<HTMLInputElement>('[data-vis]').forEach((box) => {
 
 document.querySelectorAll<HTMLElement>('[data-del]').forEach((btn) => {
   btn.addEventListener('click', async () => {
-    const row = btn.closest('.docrow');
-    const title = row?.querySelector('.doctext strong')?.textContent ?? '这个表格';
+    const row = btn.closest('.doccard');
+    const title = row?.querySelector('.doccard-title')?.textContent ?? '这个表格';
     if (!window.confirm(`删除「${title}」？版本快照一起删除。`)) return;
     await fetch(`${api}/${encodeURIComponent(btn.dataset.del!)}/trash`, { method: 'POST' });
     row?.remove();

@@ -1,6 +1,6 @@
 {
   "name": "noline-workspace",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "A from-scratch workspace platform: Node + Hono + SQLite, with a hand-written spreadsheet engine",

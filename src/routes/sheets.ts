@@ -87,27 +87,27 @@ sheetsRoutes.get('/sheets', (c) => {
   const stats = sheetStats();
 
   const tabs = userId !== null
-    ? `<div class="seg" role="tablist">
-         <a role="tab" aria-selected="${scope === 'mine'}" class="${scope === 'mine' ? 'on' : ''}" href="/sheets${q ? `?q=${encodeURIComponent(q)}` : ''}">我的表格<span>${mine.length}</span></a>
-         <a role="tab" aria-selected="${scope === 'public'}" class="${scope === 'public' ? 'on' : ''}" href="/sheets?scope=public${q ? `&q=${encodeURIComponent(q)}` : ''}">公开表格<span>${shared.length}</span></a>
-       </div>`
-    : `<div class="seg" role="tablist"><span role="tab" class="on" aria-selected="true">公开表格<span>${shared.length}</span></span></div>`;
+    ? `<nav class="feed-cats" aria-label="表格分类">
+         <a class="cat-pill${scope === 'mine' ? ' active' : ''}" href="/sheets${q ? `?q=${encodeURIComponent(q)}` : ''}"${scope === 'mine' ? ' aria-current="page"' : ''}>我的表格<span class="cat-count">${mine.length}</span></a>
+         <a class="cat-pill${scope === 'public' ? ' active' : ''}" href="/sheets?scope=public${q ? `&q=${encodeURIComponent(q)}` : ''}"${scope === 'public' ? ' aria-current="page"' : ''}>公开表格<span class="cat-count">${shared.length}</span></a>
+       </nav>`
+    : `<nav class="feed-cats" aria-label="表格分类"><span class="cat-pill active">公开表格<span class="cat-count">${shared.length}</span></span></nav>`;
 
   const create = userId !== null
-    ? `<div class="ws-actions">
-         <form method="post" action="/sheets/import" enctype="multipart/form-data" class="inline-file">
+    ? `<div class="page-actions">
+         <form method="post" action="/sheets/import" enctype="multipart/form-data" class="inline">
            <label class="btn"><span>导入 CSV</span><input type="file" name="file" accept=".csv,.tsv,.txt" hidden></label>
            <button type="submit" class="visually-hidden">提交导入</button>
          </form>
          <button class="btn btn-primary" id="new-sheet">新建表格</button>
        </div>`
-    : `<div class="ws-actions"><a class="btn btn-primary" href="${loginUrl('/sheets')}">登录后建表格</a></div>`;
+    : `<div class="page-actions"><a class="btn btn-primary" href="${loginUrl('/sheets')}">登录后建表格</a></div>`;
 
   const templates = userId !== null
     ? `<div class="tpl-row">
         ${TEMPLATES.map(
           (t) =>
-            `<button class="tpl" data-tpl="${escapeHtml(t.id)}"><strong>${escapeHtml(t.name)}</strong><span>${escapeHtml(t.hint)}</span><span class="tpl-go">用此模板</span></button>`,
+            `<button class="tpl" data-tpl="${escapeHtml(t.id)}"><strong>${escapeHtml(t.name)}</strong><span>${escapeHtml(t.hint)}</span><span class="tpl-go">用此模板 →</span></button>`,
         ).join('')}
        </div>`
     : '';
@@ -117,36 +117,36 @@ sheetsRoutes.get('/sheets', (c) => {
       ? shared.map((s) => docRow(s, s.owner, false)).join('')
       : mine.map((s) => docRow(s, null, true)).join('');
 
-  const empty =
-    scope === 'public'
-      ? `<li class="docempty">
-           <svg viewBox="0 0 96 64" width="96" height="64" aria-hidden="true"><rect x="6" y="6" width="84" height="52" rx="7" class="art-line"/><path d="M6 20h84M34 20v38M62 20v38M6 39h84" class="art-line"/></svg>
-           <p>还没有人公开表格。</p><a class="btn btn-quiet" href="/">回到首页看看文章</a>
-         </li>`
-      : `<li class="docempty">
-           <svg viewBox="0 0 96 64" width="96" height="64" aria-hidden="true"><rect x="6" y="6" width="84" height="52" rx="7" class="art-line"/><path d="M6 20h84M34 20v38M62 20v38M6 39h84" class="art-line"/><path d="M40 30h16M48 22v16" class="art-accent"/></svg>
-           <p>${q ? '没有匹配的表格。' : '还没有表格，从上面的模板开始，或导入一个 CSV。'}</p>
-         </li>`;
+  const art = `<svg viewBox="0 0 96 64" width="96" height="64" aria-hidden="true"><rect x="6" y="6" width="84" height="52" rx="9" class="art-line"/><path d="M6 20h84M34 20v38M62 20v38M6 39h84" class="art-line"/></svg>`;
+  const empty = `<div class="empty-state" style="grid-column:1/-1">
+  ${art}
+  <p class="empty-state-text">${
+    q
+      ? '没有匹配的表格。'
+      : scope === 'public'
+        ? '还没有人公开表格。'
+        : '还没有表格，从上面的模板开始，或导入一个 CSV。'
+  }</p>
+  ${scope === 'public' ? '<a class="btn btn-quiet" href="/">回到首页看看文章</a>' : ''}
+</div>`;
 
   return c.html(
     sheetsLayout(
       '表格',
-      `<div class="ws-page">
-  <div class="ws-head">
-    <div><h1>表格</h1><p class="ws-sub">手写公式内核的在线表格：${stats.sheets} 个表格 · ${stats.revisions} 个版本 · ${(stats.bytes / 1024).toFixed(0)} KB 快照。</p></div>
-    ${create}
-  </div>
-  ${templates}
-  <div class="ws-tools">
-    ${tabs}
-    <form method="get" class="search">
-      ${scope === 'public' ? '<input type="hidden" name="scope" value="public">' : ''}
-      <input type="search" name="q" value="${escapeHtml(q)}" placeholder="搜索表格名称" aria-label="搜索表格名称">
-    </form>
-  </div>
-  <ul class="doclist">${rows || empty}</ul>
-  ${userId === null ? '<p class="ws-note">公开表格无需登录即可阅读，编辑需要登录。</p>' : ''}
+      `<div class="page-head">
+  <div><h1>表格</h1><p class="page-sub">手写公式内核的在线表格：${stats.sheets} 个表格 · ${stats.revisions} 个版本 · ${(stats.bytes / 1024).toFixed(0)} KB 快照。</p></div>
+  ${create}
 </div>
+${templates}
+<div class="feed-tools">
+  ${tabs}
+  <form method="get" class="field-search">
+    ${scope === 'public' ? '<input type="hidden" name="scope" value="public">' : ''}
+    <input type="search" name="q" value="${escapeHtml(q)}" placeholder="搜索表格名称" aria-label="搜索表格名称">
+  </form>
+</div>
+<div class="doc-grid">${rows || empty}</div>
+${userId === null ? '<p class="page-sub">公开表格无需登录即可阅读，编辑需要登录。</p>' : ''}
 <script type="module" src="/js/web/list.js"></script>`,
       { active: 'sheets', authed: userId !== null },
     ),
@@ -155,33 +155,41 @@ sheetsRoutes.get('/sheets', (c) => {
 
 function docRow(s: SheetSummary, owner: string | null, editable: boolean): string {
   const live = liveCount(s.id);
-  const meta = [
+  const pills = [
     s.tabs.length ? `${s.tabs.length} 个工作表` : '空表格',
     `${s.cells} 格`,
     `v${s.rev}`,
-    owner ? `${owner} · ` + s.updated_at.slice(0, 10) : s.updated_at.slice(0, 10),
-  ];
-  return `<li class="docrow${s.visibility === 'public' ? ' is-public' : ''}" data-id="${escapeHtml(s.id)}">
-  <a class="docmain" href="${sheetPath(s.id)}">
-    <span class="doctype" aria-hidden="true"><svg viewBox="0 0 20 20" width="20" height="20"><rect x="2" y="3" width="16" height="14" rx="3" class="art-line"/><path d="M2 8h16M9 8v9" class="art-line"/></svg></span>
-    <span class="doctext"><strong>${escapeHtml(s.title)}</strong><span class="docmeta">${meta.map(escapeHtml).join('<i>·</i>')}</span></span>
-  </a>
-  <span class="docchips">
-    ${live ? `<span class="chip chip-live">${live} 人在线</span>` : ''}
+    owner ? owner : '',
+    s.updated_at.slice(0, 10),
+  ].filter(Boolean);
+  return `<article class="card doccard">
+  <div class="doccard-head">
+    <a class="doccard-title" href="${sheetPath(s.id)}">${escapeHtml(s.title)}</a>
     ${editable ? '' : s.visibility === 'public' ? '<span class="chip chip-public">公开阅读</span>' : ''}
-  </span>
-  ${
-    editable
-      ? `<label class="switch" title="公开后任何人可读"><input type="checkbox" data-vis="${escapeHtml(s.id)}"${s.visibility === 'public' ? ' checked' : ''}><span class="switch-track" aria-hidden="true"></span><span class="switch-label">公开</span></label>
-   <span class="docacts">
-     <a class="btn btn-quiet" href="${sheetPath(s.id)}/history">版本</a>
-     <a class="btn btn-quiet" href="/sheets/api/sheets/${encodeURIComponent(s.id)}/export.csv">导出 CSV</a>
-     <button class="btn btn-quiet btn-danger" data-del="${escapeHtml(s.id)}">删除</button>
-   </span>`
-      : `<span class="docacts"><a class="btn btn-quiet" href="/sheets/api/sheets/${encodeURIComponent(s.id)}/export.csv">导出 CSV</a></span>`
-  }
-</li>`;
+  </div>
+  <div class="doccard-meta">
+    ${live ? `<span class="chip chip-live">${live} 人在线</span>` : ''}
+    ${pills.map((p) => `<span class="meta-pill">${escapeHtml(p)}</span>`).join('')}
+  </div>
+  <div class="doccard-foot">
+    <a class="tb" href="${sheetPath(s.id)}">打开</a>
+    ${
+      editable
+        ? `<a class="tb" href="${sheetPath(s.id)}/history">版本</a>
+     <a class="tb" href="/sheets/api/sheets/${encodeURIComponent(s.id)}/export.csv">导出 CSV</a>
+     <button class="tb tb-danger" data-del="${escapeHtml(s.id)}">删除</button>
+     <label class="switch" title="公开后任何人能用链接阅读">
+       <input type="checkbox" data-vis="${escapeHtml(s.id)}"${s.visibility === 'public' ? ' checked' : ''}>
+       <span class="switch-track" aria-hidden="true"></span>
+       <span class="switch-label">${s.visibility === 'public' ? '公开' : '私密'}</span>
+     </label>`
+        : `<a class="tb" href="/sheets/api/sheets/${encodeURIComponent(s.id)}/export.csv">导出 CSV</a>`
+    }
+  </div>
+</article>`;
 }
+
+// --- sheet pages -----------------------------------------------------------
 
 sheetsRoutes.get('/sheets/:id', (c) => {
   const id = c.req.param('id');
@@ -190,10 +198,13 @@ sheetsRoutes.get('/sheets/:id', (c) => {
   if (!hit.canView) {
     if (hit.userId === null) return c.redirect(loginUrl(sheetPath(id)));
     return c.html(
-      sheetsLayout('无法访问', `<div class="ws-page"><h1>这个表格是私密的</h1><p class="ws-sub">只有作者本人能打开。<a href="/sheets">回到表格列表</a></p></div>`, {
-        active: 'sheets',
-        authed: true,
-      }),
+      sheetsLayout(
+        '无法访问',
+        `<div class="page-head">
+  <div><h1>这个表格是私密的</h1><p class="page-sub">只有作者本人能打开。<a href="/sheets">回到表格列表</a></p></div>
+</div>`,
+        { active: 'sheets', authed: true },
+      ),
       403,
     );
   }
@@ -227,16 +238,29 @@ sheetsRoutes.get('/sheets/:id', (c) => {
   );
 });
 
-/** Server-rendered fallback so a shared sheet is readable without JavaScript. */
+/** Server-rendered fallback so a shared sheet stays readable without JavaScript. */
 function staticTable(doc: SheetDoc): string {
   const table = tableFromDoc(doc, undefined, { formulas: false }).slice(0, 200);
-  if (!table.length) return '<p class="ws-sub">这个表格还是空的。</p>';
+  if (!table.length) return '<p class="page-sub">这个表格还是空的。</p>';
   const [head, ...body] = table;
-  return `<div class="ws-page"><table class="record-table"><thead><tr>${head
+  return `<div class="container"><table class="data-table"><thead><tr>${head
     .map((h) => `<th>${escapeHtml(String(h ?? ''))}</th>`)
     .join('')}</tr></thead><tbody>${body
-    .map((r) => `<tr>${r.map((v) => `<td>${escapeHtml(v === null || v === undefined ? '' : typeof v === 'object' && 'e' in (v as { e: string }) ? (v as { e: string }).e : String(v))}</td>`).join('')}</tr>`)
-    .join('')}</tbody></table><p class="ws-note">这是表格内容的静态视图，开启 JavaScript 可以编辑与实时同步。</p></div>`;
+    .map(
+      (r) =>
+        `<tr>${r
+          .map((v) => {
+            const text =
+              v === null || v === undefined
+                ? ''
+                : typeof v === 'object' && 'e' in (v as { e: string })
+                  ? (v as { e: string }).e
+                  : String(v);
+            return `<td>${escapeHtml(text)}</td>`;
+          })
+          .join('')}</tr>`,
+    )
+    .join('')}</tbody></table><p class="page-sub">这是表格内容的静态视图，开启 JavaScript 可以编辑与实时同步。</p></div>`;
 }
 
 sheetsRoutes.get('/sheets/:id/history', (c) => {
@@ -245,26 +269,38 @@ sheetsRoutes.get('/sheets/:id/history', (c) => {
   if (!hit) return c.redirect('/sheets');
   if (!hit.canEdit) {
     if (hit.userId === null) return c.redirect(loginUrl(`${sheetPath(id)}/history`));
-    return c.html(sheetsLayout('无法访问', '<div class="ws-page"><h1>只有作者能查看版本历史</h1><p class="ws-sub"><a href="/sheets">回到表格列表</a></p></div>', { active: 'sheets', authed: true }), 403);
+    return c.html(
+      sheetsLayout(
+        '无法访问',
+        `<div class="page-head">
+  <div><h1>只有作者能查看版本历史</h1><p class="page-sub"><a href="/sheets">回到表格列表</a></p></div>
+</div>`,
+        { active: 'sheets', authed: true },
+      ),
+      403,
+    );
   }
   const revs = listRevisions(id, 200);
   return c.html(
     sheetsLayout(
       `${hit.row.title} · 版本`,
-      `<div class="ws-page">
-  <div class="ws-head"><div><h1>${escapeHtml(hit.row.title)}</h1><p class="ws-sub">共 ${revs.length} 个版本。<a href="${sheetPath(id)}">回到表格</a> · 编辑页里的「版本」面板可以直接对比与回滚。</p></div></div>
-  <table class="record-table"><thead><tr><th>版本</th><th>类型</th><th>说明</th><th>单元格</th><th>快照大小</th><th>时间</th><th>操作</th></tr></thead><tbody>
-  ${revs
-    .map(
-      (r) =>
-        `<tr><td class="num">v${r.rev}</td><td>${sourceLabel(r.source)}</td><td>${escapeHtml(r.label || '—')}</td>
-         <td class="num">${r.cells}</td><td class="num">${(r.bytes / 1024).toFixed(1)} KB</td>
-         <td class="muted">${escapeHtml(r.created_at)}${r.author ? ` · ${escapeHtml(r.author)}` : ''}</td>
-         <td class="docacts"><a class="btn btn-quiet" href="${sheetPath(id)}/compare/${r.rev}">与当前对比</a></td></tr>`,
-    )
-    .join('')}
-  </tbody></table>
-</div>`,
+      `<div class="page-head">
+  <div>
+    <h1>${escapeHtml(hit.row.title)}</h1>
+    <p class="page-sub">共 ${revs.length} 个版本。<a href="${sheetPath(id)}">回到表格</a> · 编辑页里的「版本」面板可以直接对比与回滚。</p>
+  </div>
+</div>
+<table class="data-table"><thead><tr><th>版本</th><th>类型</th><th>说明</th><th>单元格</th><th>快照大小</th><th>时间</th><th>操作</th></tr></thead><tbody>
+${revs
+  .map(
+    (r) =>
+      `<tr><td class="num">v${r.rev}</td><td>${sourceLabel(r.source)}</td><td>${escapeHtml(r.label || '—')}</td>
+ <td class="num">${r.cells}</td><td class="num">${(r.bytes / 1024).toFixed(1)} KB</td>
+ <td>${escapeHtml(r.created_at)}${r.author ? ` · ${escapeHtml(r.author)}` : ''}</td>
+ <td><span class="row-actions"><a class="btn btn-quiet" href="${sheetPath(id)}/compare/${r.rev}">与当前对比</a></span></td></tr>`,
+  )
+  .join('')}
+</tbody></table>`,
       { active: 'sheets', authed: true },
     ),
   );
@@ -282,18 +318,27 @@ sheetsRoutes.get('/sheets/:id/compare/:rev', (c) => {
   return c.html(
     sheetsLayout(
       `版本对比 v${rev}`,
-      `<div class="ws-page">
-  <div class="ws-head"><div><h1>v${rev} → 当前</h1><p class="ws-sub">新增 ${diff.counts.add} · 修改 ${diff.counts.chg} · 删除 ${diff.counts.del}${diff.truncated ? '（已截断）' : ''}</p></div></div>
-  ${diff.structural.length ? `<ul class="struct">${diff.structural.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ul>` : ''}
-  <table class="record-table"><thead><tr><th>位置</th><th>v${rev}</th><th>当前</th><th>类型</th></tr></thead><tbody>
-  ${diff.cells
-    .map(
-      (d) =>
-        `<tr class="d-${d.kind}"><td>${escapeHtml(d.tab)}!${escapeHtml(d.a1)}</td><td>${escapeHtml(d.before)}</td><td>${escapeHtml(d.after)}</td><td>${d.kind === 'add' ? '新增' : d.kind === 'del' ? '删除' : '修改'}</td></tr>`,
-    )
-    .join('')}
-  </tbody></table>
-</div>`,
+      `<div class="page-head">
+  <div>
+    <h1>v${rev} → 当前</h1>
+    <p class="page-sub">新增 ${diff.counts.add} · 修改 ${diff.counts.chg} · 删除 ${diff.counts.del}${diff.truncated ? '（已截断）' : ''} · <a href="${sheetPath(id)}/history">全部版本</a></p>
+  </div>
+</div>
+${
+  diff.structural.length
+    ? `<ul class="page-sub">${diff.structural.map((s) => `<li>${escapeHtml(s)}</li>`).join('')}</ul>`
+    : ''
+}
+<table class="data-table diff-rows"><thead><tr><th>位置</th><th>v${rev}</th><th>当前</th><th>类型</th></tr></thead><tbody>
+${diff.cells
+  .map(
+    (d) =>
+      `<tr class="d-${d.kind}"><td>${escapeHtml(d.tab)}!${escapeHtml(d.a1)}</td><td>${escapeHtml(d.before)}</td><td>${escapeHtml(d.after)}</td><td>${
+        d.kind === 'add' ? '新增' : d.kind === 'del' ? '删除' : '修改'
+      }</td></tr>`,
+  )
+  .join('')}
+</tbody></table>`,
       { active: 'sheets', authed: true },
     ),
   );

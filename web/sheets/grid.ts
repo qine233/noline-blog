@@ -40,6 +40,7 @@ interface Palette {
   headActiveInk: string;
   accent: string;
   accentSoft: string;
+  accentRing: string;
   danger: string;
   font: string;
   bold: string;
@@ -51,16 +52,17 @@ function palette(): Palette {
   const stack = '-apple-system, "SF Pro Text", system-ui, "PingFang SC", sans-serif';
   return {
     surface: v('--grid-surface', '#ffffff'),
-    line: v('--grid-line', '#e6e3de'),
-    ink: v('--grid-ink', '#1d1c1a'),
-    muted: v('--label-secondary', '#6b6760'),
-    head: v('--grid-head', '#f2f0ed'),
-    headLine: v('--grid-head-line', '#ddd9d3'),
-    headActive: v('--grid-head-active', '#e6e3de'),
-    headActiveInk: v('--grid-head-active-ink', '#1d1c1a'),
-    accent: v('--accent', '#0a5bd0'),
-    accentSoft: v('--accent-soft', 'rgba(10, 91, 208, 0.10)'),
-    danger: v('--danger', '#c9252d'),
+    line: v('--grid-line', 'rgba(54, 54, 54, 0.13)'),
+    ink: v('--grid-ink', '#363636'),
+    muted: v('--grid-muted', 'rgba(54, 54, 54, 0.78)'),
+    head: v('--grid-head', '#f7f7f9'),
+    headLine: v('--grid-head-line', 'rgba(54, 54, 54, 0.13)'),
+    headActive: v('--grid-head-active', 'rgba(66, 90, 239, 0.14)'),
+    headActiveInk: v('--grid-head-active-ink', '#425aef'),
+    accent: v('--accent', '#425aef'),
+    accentSoft: v('--accent-soft', 'rgba(66, 90, 239, 0.10)'),
+    accentRing: v('--accent-ring', 'rgba(66, 90, 239, 0.35)'),
+    danger: v('--danger', '#c8322c'),
     font: `14px ${stack}`,
     bold: `600 14px ${stack}`,
   };
@@ -246,8 +248,8 @@ export class Grid {
 
     const frozenRows = Math.min(tab.frozen.r, tab.rows - 1);
     const frozenCols = Math.min(tab.frozen.c, tab.cols - 1);
-    const frozenH = this.yOf(frozenRows + 1) - HEAD_H;
-    const frozenW = this.xOf(frozenCols + 1) - HEAD_W;
+    const frozenH = frozenRows > 0 ? this.yOf(frozenRows + 1) - HEAD_H : 0;
+    const frozenW = frozenCols > 0 ? this.xOf(frozenCols + 1) - HEAD_W : 0;
     const bodyX = HEAD_W + (frozenRows >= 0 ? 0 : 0);
     const bodyY = HEAD_H + frozenH;
     const maxRow = frozenRows >= 0 ? frozenRows : tab.rows - 1;
@@ -451,8 +453,8 @@ export class Grid {
   private paintSelection(ctx: CanvasRenderingContext2D, tab: SheetTab, w: number, h: number): void {
     const sel = norm(this.sel);
     ctx.save();
-    ctx.fillStyle = 'rgba(180, 83, 9, 0.08)';
-    ctx.strokeStyle = 'rgba(180, 83, 9, 0.55)';
+    ctx.fillStyle = this.pal.accentSoft;
+    ctx.strokeStyle = this.pal.accentRing;
     ctx.lineWidth = 1;
     for (let r = sel.r1; r <= sel.r2; r++) {
       for (let c = sel.c1; c <= sel.c2; c++) {

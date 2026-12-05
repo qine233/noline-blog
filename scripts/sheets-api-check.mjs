@@ -249,9 +249,13 @@ async function main() {
   const openPage = await anon('GET', `/sheets/${id}`, undefined, true);
   const pageHtml = await openPage.text();
   ok('public page renders the read-only shell', openPage.status === 200 && pageHtml.includes('read-only'));
-  ok('public page carries a no-JS table', pageHtml.includes('record-table'));
+  ok('public page carries a no-JS table', pageHtml.includes('data-table'));
   ok('anonymous writes are refused', (await anon('POST', `/sheets/api/sheets/${id}/ops`, { clientId: 'x', ops: [{ k: 'set', tab: tabId, a1: 'A1', v: '入侵' }] })).status === 401);
   ok('anonymous history is refused', (await anon('GET', `/sheets/api/sheets/${id}/revisions`)).status === 401);
+  const ownHistory = await req('GET', `/sheets/${id}/history`, undefined, true);
+  ok('history page renders for the owner', ownHistory.status === 200 && (await ownHistory.text()).includes('data-table'));
+  const strangerHistory = await anon('GET', `/sheets/${id}/history`, undefined, true);
+  ok('history page stays owner-only', strangerHistory.status === 302 || strangerHistory.status === 403);
   ok('anonymous csv export works', (await anon('GET', `/sheets/api/sheets/${id}/export.csv`, undefined, true)).status === 200);
   const gallery = await anon('GET', '/sheets?scope=public', undefined, true);
   ok('published sheet shows in the public gallery', (await gallery.text()).includes('API 验收表'));

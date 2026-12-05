@@ -4,6 +4,7 @@ import { Readable } from 'node:stream';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
+import type { Context } from 'hono';
 import type { AppEnv } from './types.js';
 import { publicRoutes } from './routes/public.js';
 import { adminRoutes } from './routes/admin.js';
@@ -32,11 +33,17 @@ app.get('/style.css', (c) =>
   c.text(adminCss, 200, { 'Content-Type': 'text/css; charset=utf-8' }),
 );
 
-app.get('/sheets.css', (c) => {
-  const file = path.join(process.cwd(), 'public', 'sheets.css');
+// App surfaces read their stylesheet from disk on every request so editing CSS
+// shows up without a restart.
+function publicAsset(c: Context, name: string, type: string) {
+  const file = path.join(process.cwd(), 'public', name);
   const body = existsSync(file) ? readFileSync(file, 'utf8') : '';
-  return c.text(body, 200, { 'Content-Type': 'text/css; charset=utf-8' });
-});
+  return c.text(body, 200, { 'Content-Type': type });
+}
+
+app.get('/ui.css', (c) => publicAsset(c, 'ui.css', 'text/css; charset=utf-8'));
+app.get('/ui.js', (c) => publicAsset(c, 'ui.js', 'text/javascript; charset=utf-8'));
+app.get('/sheets.css', (c) => publicAsset(c, 'sheets.css', 'text/css; charset=utf-8'));
 
 app.get('/theme.css', (c) => {  const dir = getActiveTheme();
   const file = path.join(process.cwd(), 'themes', dir, 'style.css');

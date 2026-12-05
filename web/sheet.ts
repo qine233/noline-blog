@@ -249,8 +249,11 @@ ${
     document.addEventListener('click', (e) => {
       if (!(e.target as HTMLElement).closest('.menu-wrap')) this.menu(false);
     });
+    window.addEventListener('site:theme', () => this.grid.refreshPalette());
     const dark = window.matchMedia('(prefers-color-scheme: dark)');
-    dark.addEventListener?.('change', () => this.grid.refreshPalette());
+    dark.addEventListener?.('change', () => {
+      if (!localStorage.getItem('noline-theme')) this.grid.refreshPalette();
+    });
     window.addEventListener('keydown', (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();

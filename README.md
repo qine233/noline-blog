@@ -54,21 +54,23 @@
 | `Delete` / `Backspace` | 清除内容（保留格式） |
 | 列表视图 `Enter` | 保存当前记录字段 |
 
-## 设计（Apple HIG）
+## 设计（Noline 主题为基准 + Apple HIG 无障碍下限）
 
 | 项 | 取值 |
 | --- | --- |
+| 单一设计系统 | `public/ui.css`：Noline 令牌 + 顶栏/按钮/输入/开关/表格；博客、`/sheets`、`/admin` 三个面共同加载，主题文件与 `sheets.css` 只加各自专属规则 |
+| 强调色 | 跟随当前主题配置的 accent（Noline 默认 `#425aef`），以 `--accent-user` 内联注入，改主题即全站换色 |
 | 字体 | 系统栈（macOS/iOS 上即 SF Pro），地址与数字用 SF Mono，`tabular-nums` |
 | 字号阶梯 | 34 / 28 / 22 / 20 / 17 / 16 / 15 / 13 / 12 / 11 px（HIG iOS Large 档） |
 | 字重 | 仅 400 / 600 / 700，不用细体与轻体 |
 | 间距 | 4pt 基准：4 / 8 / 12 / 16 / 20 / 24 / 32 / 40 |
 | 圆角 | 6（chip）/ 10（控件）/ 14（卡片）/ 18（抽屉） |
 | 颜色语义 | 蓝＝可点击，绿＝公开/新增，琥珀＝进行中/警告，红＝删除；一种颜色只有一个含义 |
-| 对比度 | 正文 17.0:1，次要文字 5.6:1，强调文字 6.1:1（均高于 HIG 门槛） |
+| 对比度 | 正文 12.1:1，次要文字 8.9:1，最弱文字 5.1:1（HIG 门槛 4.5:1；Noline 原 `.50` 透明度为此提到 `.72`/`.54`） |
 | 触控与键盘 | 桌面控件 ≥ 28px、触摸 ≥ 44px；焦点环 2px；纯键盘可完成全部操作 |
-| 明暗 | `prefers-color-scheme` 双套令牌，canvas 从 CSS 变量取色，切换深浅色即时重绘 |
+| 明暗 | `data-theme` + localStorage `noline-theme`，内联 bootstrap 防白闪；canvas 从 CSS 变量取色，切换即时重绘 |
 | 动效 | 120–200ms ease-out，仅在状态变化处；`prefers-reduced-motion` 全部关闭 |
-| 材质 | 实底 + 发丝分隔线，不做玻璃/模糊 |
+| 材质 | 实底 + 发丝分隔线，不做玻璃/模糊（顶栏沿用 Noline 自身的吸顶处理） |
 
 ## 目录结构
 
@@ -77,7 +79,8 @@
 | `src/index.ts` | 服务端入口，`node:http` → Hono `Request` 桥接 |
 | `src/db.ts` | SQLite 建表、迁移、查询封装 |
 | `src/auth.ts` | scrypt 哈希、HMAC 签名会话 |
-| `src/app-shell.ts` | 前台表格页面外壳 |
+| `src/render.ts` | 统一页面外壳：顶栏/页脚/主题色注入，博客与工作台共用 |
+| `src/app-shell.ts` | 前台表格页面外壳（委托 `render.ts`） |
 | `src/sheets/a1.ts` | A1 地址与区域工具 |
 | `src/sheets/doc.ts` | 表格文档模型、op 应用层、公式引用平移 |
 | `src/sheets/formula/` | 词法 / 语法 / 求值 / 依赖图 / 函数库（浏览器共用同一份） |
@@ -93,9 +96,12 @@
 | `web/sheets/list-view.ts` | 列表式记录管理视图 |
 | `web/sheet.ts` | 表格页外壳：工具栏、版本面板、实时同步 |
 | `web/list.ts` | 表格列表页：模板新建、公开开关、删除 |
-| `public/sheets.css` | 前台设计令牌与界面样式 |
+| `public/ui.css` | 全站设计令牌、顶栏与控件（Noline 派生，三个面共用） |
+| `public/ui.js` | 深浅色切换、搜索快捷键、软跳转进度条 |
+| `public/sheets.css` | 表格面专属样式（网格、版本抽屉、记录视图） |
+| `public/style.css` | 内容后台专属样式 |
 | `scripts/formula-check.ts` | 公式内核回归（100 项） |
-| `scripts/sheets-api-check.mjs` | 表格 API/版本/实时/可见性端到端（55 项） |
+| `scripts/sheets-api-check.mjs` | 表格 API/版本/实时/可见性端到端（57 项） |
 | `.qoder/skills/apple-design/` | Apple HIG 原文与评审流程（MIT，随仓库打包） |
 | `themes/` `plugins/` `src/import/` `src/storage/` | 博客侧：主题、插件、Typecho 导入、图片存储 |
 

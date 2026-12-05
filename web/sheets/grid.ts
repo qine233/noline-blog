@@ -68,6 +68,17 @@ function palette(): Palette {
   };
 }
 
+/** A stored light background keeps dark ink in dark mode, and vice versa. */
+function inkFor(bg: string): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(bg.trim()) ?? /^#?([0-9a-f]{3})$/i.exec(bg.trim());
+  if (!m) return '#1d1d1f';
+  let hex = m[1];
+  if (hex.length === 3) hex = hex.split('').map((ch) => ch + ch).join('');
+  const n = parseInt(hex, 16);
+  const lum = (0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255)) / 255;
+  return lum > 0.62 ? '#1d1d1f' : '#f2f2f5';
+}
+
 export class Grid {
   private ctx: CanvasRenderingContext2D;
   private dpr = 1;
@@ -367,7 +378,9 @@ export class Grid {
 
     const pad = 5;
     ctx.font = cell.s?.b ? this.pal.bold : this.pal.font;
-    ctx.fillStyle = isErrorValue(cell.v) ? this.pal.danger : cell.s?.fg ?? this.pal.ink;
+    ctx.fillStyle = isErrorValue(cell.v)
+      ? this.pal.danger
+      : cell.s?.fg ?? (cell.s?.bg ? inkFor(cell.s.bg) : this.pal.ink);
     ctx.textBaseline = 'middle';
     const align = cell.s?.ha ?? (typeof cell.v === 'number' ? 'r' : typeof cell.v === 'string' ? 'l' : 'c');
     ctx.textAlign = align === 'c' ? 'center' : align === 'r' ? 'right' : 'left';

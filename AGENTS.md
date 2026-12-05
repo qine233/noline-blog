@@ -9,8 +9,11 @@ Before writing or changing interface code:
 
 1. Read `.qoder/skills/apple-design/SKILL.md` and load the 3–6 `references/hig/*.md` pages that cover
    the components on screen (`accessibility.md`, `layout.md`, `typography.md`, `color.md` always).
-2. Apply the tokens in `public/sheets.css` — they already encode the HIG numbers below. Do not
-   hard-code a new colour, radius or size in a template; add a token.
+2. Apply the tokens in `public/ui.css` — the single design system shared by the blog, the `/sheets`
+   workbench and `/admin`, derived from the Noline theme (`themes/noline/style.css` only adds
+   blog-specific rules on top). The HIG numbers below are already encoded there. Do not hard-code a
+   new colour, radius or size in a template; add a token. Dark mode is `data-theme` on `<html>`
+   (localStorage `noline-theme`), never a second stylesheet.
 3. Check the accessibility floor before shipping: body text ≥ 11 px, contrast ≥ 4.5:1 for text up to
    17 px and ≥ 3:1 above that or for bold, interactive targets ≥ 28 px on pointer devices and 44 px on
    touch, visible keyboard focus, `prefers-color-scheme` and `prefers-reduced-motion` respected, and
@@ -33,8 +36,11 @@ without it).
 
 Two deliberate constraints on top of the guidelines:
 
-- The interface is warm-neutral, not grey-blue, and keeps real detail (empty-state art, micro
-  interactions) rather than a cold minimal look.
+- The Noline theme is the visual source of truth: blue-grey ink/paper tokens, hairline separators,
+  flat cards and a per-theme configured accent, shared by every surface through `public/ui.css`.
+  Keep real detail (empty-state art, micro interactions) rather than a cold minimal look.
+- One deliberate deviation from the theme for the contrast floor: `--ink-text-4` is raised from `.50`
+  to `.72` (light) / `.54` (dark) so the weakest text still clears 4.5:1.
 - Avoid the generated-UI defaults the skill calls out: no cream-and-terracotta page, no single acid
   accent on near-black, no hairline broadsheet. One accent means "interactive"; green/amber/red mean
   status; the A1 address chip is the signature element.

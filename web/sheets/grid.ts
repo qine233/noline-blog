@@ -541,7 +541,11 @@ export class Grid {
     canvas.addEventListener('cut', (e) => this.onCopy(e, true));
     canvas.addEventListener('paste', (e) => this.onPaste(e));
     canvas.addEventListener('blur', () => {
-      if (this.editor) this.commitEdit();
+      // Focus moves into the cell editor right after beginEdit(); only commit
+      // when focus truly leaves both the canvas and the editor.
+      setTimeout(() => {
+        if (this.editor && document.activeElement !== this.editor) this.commitEdit();
+      }, 0);
     });
   }
 

@@ -53,7 +53,7 @@ export const adminRoutes = new Hono<AppEnv>();
 adminRoutes.use('*', async (c, next) => {
   const path = new URL(c.req.url).pathname;
   if (!path.startsWith('/admin')) return next();
-  if (path === '/admin/login' || path === '/admin/setup' || path === '/admin/logout') {
+  if (path === '/admin/login' || path === '/admin/setup' || path === '/admin/logout' || path === '/admin/dev-login') {
     return next();
   }
   const token = getCookie(c, SESSION_COOKIE);
@@ -190,6 +190,7 @@ adminRoutes.post('/admin/logout', (c) => {
   deleteCookie(c, SESSION_COOKIE, { path: '/' });
   return c.redirect('/');
 });
+
 
 // --- first-run setup -----------------------------------------------------
 

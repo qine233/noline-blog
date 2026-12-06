@@ -220,9 +220,10 @@ ${
       if (e.key === 'Enter') {
         e.preventDefault();
         this.grid.setFormulaBar(fx.value);
-        fx.value = '';
+        this.grid.focus();
       } else if (e.key === 'Escape') {
-        fx.value = '';
+        e.preventDefault();
+        fx.value = this.grid.cellContent();
         this.grid.focus();
       }
     });

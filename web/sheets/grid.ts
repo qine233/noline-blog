@@ -1,5 +1,5 @@
 import { colName, key, parseKey, parseRangeText, refText, type Rect } from '../../src/sheets/a1.js';
-import { activeTab, getTab, shiftFormula, type Cell, type Op, type SheetDoc, type SheetTab } from '../../src/sheets/doc.js';
+import { activeTab, getTab, type Cell, type Op, type SheetDoc, type SheetTab } from '../../src/sheets/doc.js';
 import { formatValue } from '../../src/sheets/format.js';
 import { isError as isErrorValue } from '../../src/sheets/formula/types.js';
 import { functionNames } from '../../src/sheets/formula/functions.js';
@@ -69,6 +69,8 @@ function palette(): Palette {
 }
 
 /** A stored light background keeps dark ink in dark mode, and vice versa. */
+type SetOp = Extract<Op, { k: 'set' }>;
+
 function inkFor(bg: string): string {
   const m = /^#?([0-9a-f]{6})$/i.exec(bg.trim()) ?? /^#?([0-9a-f]{3})$/i.exec(bg.trim());
   if (!m) return '#1d1d1f';
@@ -88,6 +90,7 @@ export class Grid {
   private anchor = { r: 0, c: 0 };
   private dragging: 'cell' | 'fill' | 'col' | 'row' | null = null;
   private dragStart = { r: 0, c: 0 };
+  private fillSrc: Rect | null = null;
   private editor: HTMLTextAreaElement | null = null;
   private editorAt: { r: number; c: number } | null = null;
   private dirty = true;
@@ -484,7 +487,7 @@ export class Grid {
     ctx.lineWidth = 1.6;
     ctx.strokeRect(active.x + 0.5, active.y + 0.5, active.w - 1, active.h - 1);
     ctx.fillStyle = this.pal.accent;
-    ctx.fillRect(active.x + active.w - HANDLE / 2 - 1, active.y + active.h - HANDLE / 2 - 1, HANDLE, HANDLE);
+    ctx.fillRect(last.x + last.w - HANDLE / 2 - 1, last.y + last.h - HANDLE / 2 - 1, HANDLE, HANDLE);
     ctx.restore();
   }
 
@@ -538,7 +541,7 @@ export class Grid {
     canvas.addEventListener('cut', (e) => this.onCopy(e, true));
     canvas.addEventListener('paste', (e) => this.onPaste(e));
     canvas.addEventListener('blur', () => {
-      if (this.editor) this.commitEdit(false);
+      if (this.editor) this.commitEdit();
     });
   }
 
@@ -550,7 +553,7 @@ export class Grid {
     const box = this.canvas.getBoundingClientRect();
     const x = e.clientX - box.left;
     const y = e.clientY - box.top;
-    if (this.editor) this.commitEdit(false);
+    if (this.editor) this.commitEdit();
     if (e.shiftKey) {
       const at = this.hit(x, y);
       this.sel = { r1: this.anchor.r, c1: this.anchor.c, r2: at.r, c2: at.c };
@@ -559,7 +562,8 @@ export class Grid {
       this.report();
       return;
     }
-    const active = this.cellBox(this.anchor.r, this.anchor.c, this.tab());
+    const rect0 = norm(this.sel);
+    const active = this.cellBox(rect0.r2, rect0.c2, this.tab());
     if (
       x >= active.x + active.w - HANDLE &&
       x <= active.x + active.w + 2 &&
@@ -567,18 +571,21 @@ export class Grid {
       y <= active.y + active.h + 2
     ) {
       this.dragging = 'fill';
-      this.dragStart = { r: this.anchor.r, c: this.anchor.c };
+      this.fillSrc = rect0;
+      this.dragStart = { r: rect0.r2, c: rect0.c2 };
       return;
     }
     const edge = this.overEdge(x, y);
-    if (edge === 'col') {
+    if (edge?.axis === 'col') {
       this.dragging = 'col';
-      this.sel = { r1: 0, c1: this.colAt(x), r2: 0, c2: this.colAt(x) };
+      this.dragStart = { r: 0, c: edge.index };
+      this.sel = { r1: 0, c1: edge.index, r2: 0, c2: edge.index };
       return;
     }
-    if (edge === 'row') {
+    if (edge?.axis === 'row') {
       this.dragging = 'row';
-      this.sel = { r1: this.rowAt(y), c1: 0, r2: this.rowAt(y), c2: 0 };
+      this.dragStart = { r: edge.index, c: 0 };
+      this.sel = { r1: edge.index, c1: 0, r2: edge.index, c2: 0 };
       return;
     }
     const at = this.hit(x, y);
@@ -617,35 +624,36 @@ export class Grid {
     const at = this.hit(x, y);
     if (!this.dragging) {
       const resizing = this.overEdge(x, y);
-      this.canvas.style.cursor = resizing ? (resizing === 'col' ? 'col-resize' : 'row-resize') : at.zone === 'cell' ? 'cell' : 'default';
+      this.canvas.style.cursor = resizing ? (resizing.axis === 'col' ? 'col-resize' : 'row-resize') : at.zone === 'cell' ? 'cell' : 'default';
       return;
     }
     if (this.dragging === 'fill') {
-      const tab = this.tab();
+      const src = this.fillSrc ?? { r1: this.anchor.r, c1: this.anchor.c, r2: this.anchor.r, c2: this.anchor.c };
       this.sel = norm({
-        r1: Math.min(this.anchor.r, Math.max(this.dragStart.r, at.r)),
-        c1: Math.min(this.anchor.c, Math.max(this.dragStart.c, at.c)),
-        r2: Math.max(this.anchor.r, Math.max(this.dragStart.r, at.r)),
-        c2: Math.max(this.anchor.c, Math.max(this.dragStart.c, at.c)),
+        r1: Math.min(src.r1, at.r),
+        c1: Math.min(src.c1, at.c),
+        r2: Math.max(src.r2, at.r),
+        c2: Math.max(src.c2, at.c),
       });
-      void tab;
       this.invalidate();
       this.report();
       return;
     }
     const tab = this.tab();
     if (this.dragging === 'col') {
-      const index = this.sel.c1;
+      const index = this.dragStart.c;
       const size = Math.max(28, Math.round(x - (this.xOf(index) - this.scrollX)));
       this.emit([{ k: 'dim', tab: tab.id, axis: 'w', at: index, size }]);
       this.rebuildMetrics();
+      this.invalidate();
       return;
     }
     if (this.dragging === 'row') {
-      const index = this.sel.r1;
+      const index = this.dragStart.r;
       const size = Math.max(20, Math.round(y - (this.yOf(index) - this.scrollY)));
       this.emit([{ k: 'dim', tab: tab.id, axis: 'h', at: index, size }]);
       this.rebuildMetrics();
+      this.invalidate();
       return;
     }
     this.sel = norm({ r1: this.anchor.r, c1: this.anchor.c, r2: at.r, c2: at.c });
@@ -654,14 +662,20 @@ export class Grid {
     this.report();
   }
 
-  private overEdge(x: number, y: number): 'col' | 'row' | null {
+  private overEdge(x: number, y: number): { axis: 'col' | 'row'; index: number } | null {
     if (y < HEAD_H && x > HEAD_W) {
       const c = this.colAt(x);
-      return Math.abs(this.xOf(c) - this.scrollX - x) < 4 ? 'col' : null;
+      const right = this.xOf(c) + this.width(c) - this.scrollX;
+      if (Math.abs(right - x) < 4) return { axis: 'col', index: c };
+      const left = this.xOf(c) - this.scrollX;
+      if (c > 0 && Math.abs(left - x) < 4) return { axis: 'col', index: c - 1 };
     }
     if (x < HEAD_W && y > HEAD_H) {
       const r = this.rowAt(y);
-      return Math.abs(this.yOf(r) - this.scrollY - y) < 4 ? 'row' : null;
+      const bottom = this.yOf(r) + this.height(r) - this.scrollY;
+      if (Math.abs(bottom - y) < 4) return { axis: 'row', index: r };
+      const top = this.yOf(r) - this.scrollY;
+      if (r > 0 && Math.abs(top - y) < 4) return { axis: 'row', index: r - 1 };
     }
     return null;
   }
@@ -674,11 +688,14 @@ export class Grid {
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
     const tab = this.tab();
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.canvas.height / this.dpr : 1;
+    const dx = e.deltaX * unit;
+    const dy = e.deltaY * unit;
     if (e.shiftKey && !e.deltaX) {
-      this.scrollX = clamp(this.scrollX + e.deltaY, 0, this.xOf(tab.cols) - HEAD_W - this.canvas.width / this.dpr + HEAD_W);
+      this.scrollX = clamp(this.scrollX + dy, 0, Math.max(0, this.xOf(tab.cols) - (this.canvas.width / this.dpr - HEAD_W)));
     } else {
-      this.scrollX = clamp(this.scrollX + (e.deltaX || 0), 0, Math.max(0, this.xOf(tab.cols) - (this.canvas.width / this.dpr - HEAD_W)));
-      this.scrollY = clamp(this.scrollY + (e.deltaY || 0), 0, Math.max(0, this.yOf(tab.rows) - (this.canvas.height / this.dpr - HEAD_H)));
+      this.scrollX = clamp(this.scrollX + dx, 0, Math.max(0, this.xOf(tab.cols) - (this.canvas.width / this.dpr - HEAD_W)));
+      this.scrollY = clamp(this.scrollY + dy, 0, Math.max(0, this.yOf(tab.rows) - (this.canvas.height / this.dpr - HEAD_H)));
     }
     this.invalidate();
     this.report();
@@ -723,32 +740,48 @@ export class Grid {
 
   private applyFill(): void {
     const tab = this.tab();
-    const src = { r: this.dragStart.r, c: this.dragStart.c };
+    const src = this.fillSrc;
+    this.fillSrc = null;
+    if (!src) return;
     const target = norm(this.sel);
+    if (target.r1 === src.r1 && target.r2 === src.r2 && target.c1 === src.c1 && target.c2 === src.c2) return;
+    const inverse = this.snapshotRect(target, 'content');
     const ops: Op[] = [];
-    const down = target.r2 > src.r;
-    const right = target.c2 > src.c;
-    const from = down ? src.r + 1 : src.r;
-    const to = down ? target.r2 : src.r;
-    const colFrom = right ? Math.min(src.c, target.c1) : Math.max(src.c, target.c1);
-    const colTo = right ? Math.max(src.c, target.c2) : Math.min(src.c, target.c2);
-    for (let r = from; r <= to; r++) {
-      for (let c = colFrom; c <= colTo; c++) {
-        const base = tab.cells[key(src.r, c)] ?? tab.cells[key(r, src.c)];
-        if (!base) continue;
-        const dr = r - src.r;
-        const formula = base.f ? shiftFormula(base.f, 'r', -1, dr) : null;
-        const shifted = base.f ? translateFormula(base.f, dr, c - (down ? c : src.c)) : null;
-        ops.push({
-          k: 'set',
-          tab: tab.id,
-          a1: key(r, c),
-          f: shifted ?? formula ?? undefined,
-          v: base.f ? null : (base.v ?? null),
-        } as Op);
+    const copy = (br: number, bc: number, r: number, c: number): void => {
+      const base = tab.cells[key(br, bc)];
+      ops.push({
+        k: 'set',
+        tab: tab.id,
+        a1: key(r, c),
+        f: base?.f ? translateFormula(base.f, r - br, c - bc) : null,
+        v: base?.f ? null : (base?.v ?? null),
+        s: base?.s ?? null,
+      } as Op);
+    };
+    const spanR = src.r2 - src.r1 + 1;
+    const spanC = src.c2 - src.c1 + 1;
+    if (target.r2 > src.r2) {
+      for (let r = src.r2 + 1; r <= target.r2; r++) {
+        const br = src.r1 + ((r - src.r2 - 1) % spanR);
+        for (let c = src.c1; c <= src.c2; c++) copy(br, c, r, c);
+      }
+    } else if (target.r1 < src.r1) {
+      for (let r = src.r1 - 1; r >= target.r1; r--) {
+        const br = src.r2 - ((src.r1 - 1 - r) % spanR);
+        for (let c = src.c1; c <= src.c2; c++) copy(br, c, r, c);
+      }
+    } else if (target.c2 > src.c2) {
+      for (let c = src.c2 + 1; c <= target.c2; c++) {
+        const bc = src.c1 + ((c - src.c2 - 1) % spanC);
+        for (let r = src.r1; r <= src.r2; r++) copy(r, bc, r, c);
+      }
+    } else if (target.c1 < src.c1) {
+      for (let c = src.c1 - 1; c >= target.c1; c--) {
+        const bc = src.c2 - ((src.c1 - 1 - c) % spanC);
+        for (let r = src.r1; r <= src.r2; r++) copy(r, bc, r, c);
       }
     }
-    if (ops.length) this.emit(ops.slice(0, 5000));
+    this.batch(ops.slice(0, 5000), inverse);
     this.sel = target;
     this.invalidate();
   }
@@ -763,7 +796,7 @@ export class Grid {
     const tab = this.tab();
     const { r, c } = this.anchor;
     if (r >= tab.rows || c >= tab.cols) return;
-    if (this.editor) this.commitEdit(false);
+    if (this.editor) this.commitEdit();
     const box = this.cellBox(r, c, tab);
     const ta = document.createElement('textarea');
     ta.className = 'sheet-editor';
@@ -782,29 +815,32 @@ export class Grid {
     if (prefill === undefined) ta.setSelectionRange(end, end);
     else ta.setSelectionRange(end, end);
     ta.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
+      if (e.key === 'Enter' && e.altKey) {
         e.preventDefault();
-        this.commitEdit(true);
+        const pos = ta.selectionStart ?? ta.value.length;
+        ta.value = `${ta.value.slice(0, pos)}\n${ta.value.slice(ta.selectionEnd ?? pos)}`;
+        ta.selectionStart = ta.selectionEnd = pos + 1;
+        this.updateAutosuggest(ta);
+      } else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
+        this.commitEdit();
+      } else if (e.key === 'Enter' && e.shiftKey) {
+        e.preventDefault();
+        this.commitEdit('up');
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        this.commitEdit('down');
       } else if (e.key === 'Escape') {
         e.preventDefault();
         this.cancelEdit();
       } else if (e.key === 'Tab') {
         e.preventDefault();
-        const keep = ta.value;
-        this.commitEdit(false);
-        this.move(e.shiftKey ? -1 : 1, 0);
-        this.beginEdit(keep);
-      } else if (e.key === 'Enter' && e.shiftKey) {
-        e.preventDefault();
-        const keep = ta.value;
-        this.commitEdit(false);
-        this.move(0, -1);
-        this.beginEdit(keep);
+        this.commitEdit(e.shiftKey ? 'left' : 'right');
       }
     });
     ta.addEventListener('input', () => this.updateAutosuggest(ta));
     ta.addEventListener('blur', () => {
-      if (this.editor === ta) this.commitEdit(false);
+      if (this.editor === ta) this.commitEdit();
     });
     this.updateAutosuggest(ta);
   }
@@ -814,8 +850,13 @@ export class Grid {
   private updateAutosuggest(ta: HTMLTextAreaElement): void {
     const value = ta.value;
     const upto = value.slice(0, ta.selectionStart ?? value.length);
-    const m = /=?[A-Za-z]*\.[A-Za-z]*|[A-Za-z]{2,}$/.exec(upto);
-    const frag = m?.[0]?.replace(/^=/, '').toUpperCase();
+    if (!upto.trimStart().startsWith('=')) {
+      this.suggest?.remove();
+      this.suggest = null;
+      return;
+    }
+    const m = /[A-Za-z][A-Za-z0-9.]*$/.exec(upto);
+    const frag = m?.[0]?.toUpperCase();
     if (!frag || frag.length < 2) {
       this.suggest?.remove();
       this.suggest = null;
@@ -862,12 +903,11 @@ export class Grid {
     this.focus();
   }
 
-  private commitEdit(advance: boolean): void {
+  private commitEdit(dir: 'down' | 'up' | 'left' | 'right' | 'none' = 'none'): void {
     const ta = this.editor;
     const at = this.editorAt;
     if (!ta || !at) return;
     const raw = ta.value;
-    const dir = { dr: raw.includes('\n') ? 0 : 1, dc: 0 };
     this.editor = null;
     this.editorAt = null;
     this.suggest?.remove();
@@ -876,25 +916,35 @@ export class Grid {
 
     const tab = this.tab();
     const prev = tab.cells[key(at.r, at.c)];
-    const before: Op = {
-      k: 'set',
-      tab: tab.id,
-      a1: key(at.r, at.c),
-      f: prev?.f ?? null,
-      v: prev?.v ?? null,
-    } as Op;
-    const trimmed = raw.trim();
-    let op: Op;
-    if (trimmed === '') op = { k: 'set', tab: tab.id, a1: key(at.r, at.c), v: null, f: null } as Op;
-    else if (trimmed.startsWith('=') || /^\d+$|^-?\d+(\.\d+)?$|^-?\d+(\.\d+)?%$/.test(trimmed)) {
-      op = trimmed.startsWith('=')
-        ? ({ k: 'set', tab: tab.id, a1: key(at.r, at.c), f: trimmed, v: null } as Op)
-        : ({ k: 'set', tab: tab.id, a1: key(at.r, at.c), v: trimmed.endsWith('%') ? Number(trimmed.slice(0, -1)) / 100 : Number(trimmed), f: null } as Op);
-    } else op = { k: 'set', tab: tab.id, a1: key(at.r, at.c), v: trimmed, f: null } as Op;
-    this.record(op, before);
+    const op = this.parseValue(raw, at.r, at.c);
+    const unchanged =
+      (op.f ?? null) === (prev?.f ?? null) && String(op.v ?? '') === String(prev?.v ?? '');
+    if (!unchanged) {
+      const before: Op = {
+        k: 'set',
+        tab: tab.id,
+        a1: key(at.r, at.c),
+        f: prev?.f ?? null,
+        v: prev?.v ?? null,
+      } as Op;
+      this.record(op, before);
+    }
 
-    if (advance) this.move(dir.dr, dir.dc);
+    if (dir === 'down') this.move(1, 0);
+    else if (dir === 'up') this.move(-1, 0);
+    else if (dir === 'left') this.move(0, -1);
+    else if (dir === 'right') this.move(0, 1);
     this.focus();
+  }
+
+  private parseValue(raw: string, r: number, c: number): SetOp {
+    const tab = this.tab();
+    const trimmed = raw.trim();
+    if (trimmed === '') return { k: 'set', tab: tab.id, a1: key(r, c), v: null, f: null } as SetOp;
+    if (trimmed.startsWith('=')) return { k: 'set', tab: tab.id, a1: key(r, c), f: trimmed, v: null } as SetOp;
+    if (/^-?\d+(\.\d+)?$/.test(trimmed)) return { k: 'set', tab: tab.id, a1: key(r, c), v: Number(trimmed), f: null } as SetOp;
+    if (/^-?\d+(\.\d+)?%$/.test(trimmed)) return { k: 'set', tab: tab.id, a1: key(r, c), v: Number(trimmed.slice(0, -1)) / 100, f: null } as SetOp;
+    return { k: 'set', tab: tab.id, a1: key(r, c), v: trimmed, f: null } as SetOp;
   }
 
   private positionEditor(): void {
@@ -959,9 +1009,15 @@ export class Grid {
       this.beginEdit();
       return;
     }
-    if (e.key === 'Enter' || e.key === 'Tab') {
+    if (e.key === 'Enter') {
       e.preventDefault();
-      this.beginEdit(e.key === 'Tab' ? undefined : '');
+      if (e.shiftKey) this.move(-1, 0);
+      else this.beginEdit();
+      return;
+    }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      this.move(0, e.shiftKey ? -1 : 1);
       return;
     }
     if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -980,8 +1036,19 @@ export class Grid {
       ArrowDown: [1, 0],
       ArrowLeft: [0, -1],
       ArrowRight: [0, 1],
-      Home: null as never,
     };
+    if (mod && e.key === 'Home') {
+      e.preventDefault();
+      if (e.shiftKey) this.sel = norm({ r1: this.anchor.r, c1: this.anchor.c, r2: 0, c2: 0 });
+      else {
+        this.anchor = { r: 0, c: 0 };
+        this.sel = { r1: 0, c1: 0, r2: 0, c2: 0 };
+      }
+      this.scrollIntoView(0, 0);
+      this.invalidate();
+      this.report();
+      return;
+    }
     if (e.key === 'Home') {
       e.preventDefault();
       this.anchor = { r: this.anchor.r, c: 0 };
@@ -992,16 +1059,42 @@ export class Grid {
       return;
     }
     const step = moveKeys[e.key];
+    if (step && mod) {
+      e.preventDefault();
+      const [dr, dc] = step;
+      const t = this.jumpTarget(dr, dc);
+      if (e.shiftKey) this.sel = norm({ r1: this.anchor.r, c1: this.anchor.c, r2: t.r, c2: t.c });
+      else {
+        this.anchor = t;
+        this.sel = { r1: t.r, c1: t.c, r2: t.r, c2: t.c };
+      }
+      this.scrollIntoView(t.r, t.c);
+      this.invalidate();
+      this.report();
+      return;
+    }
     if (step) {
       e.preventDefault();
       const [dr, dc] = step;
       if (e.shiftKey) {
-        this.sel = norm({ r1: this.anchor.r, c1: this.anchor.c, r2: this.anchor.r + dr, c2: this.anchor.c + dc });
-        this.anchor = { r: clamp(this.anchor.r + dr, 0, tab.rows - 1), c: clamp(this.anchor.c + dc, 0, tab.cols - 1) };
+        const cur = norm(this.sel);
+        let { r1, c1, r2, c2 } = cur;
+        if (dr) {
+          const edge = r1 === this.anchor.r && r2 !== this.anchor.r ? 'r2' : r2 === this.anchor.r && r1 !== this.anchor.r ? 'r1' : dr > 0 ? 'r2' : 'r1';
+          if (edge === 'r2') r2 = clamp(r2 + dr, 0, tab.rows - 1);
+          else r1 = clamp(r1 + dr, 0, tab.rows - 1);
+        }
+        if (dc) {
+          const edge = c1 === this.anchor.c && c2 !== this.anchor.c ? 'c2' : c2 === this.anchor.c && c1 !== this.anchor.c ? 'c1' : dc > 0 ? 'c2' : 'c1';
+          if (edge === 'c2') c2 = clamp(c2 + dc, 0, tab.cols - 1);
+          else c1 = clamp(c1 + dc, 0, tab.cols - 1);
+        }
+        this.sel = { r1, c1, r2, c2 };
+        this.scrollIntoView(dr ? (dr > 0 ? r2 : r1) : this.anchor.r, dc ? (dc > 0 ? c2 : c1) : this.anchor.c);
       } else {
         this.move(dr, dc);
+        return;
       }
-      this.scrollIntoView(this.anchor.r, this.anchor.c);
       this.invalidate();
       this.report();
       return;
@@ -1028,6 +1121,36 @@ export class Grid {
     this.scrollIntoView(r, c);
     this.invalidate();
     this.report();
+  }
+
+  private jumpTarget(dr: number, dc: number): { r: number; c: number } {
+    const tab = this.tab();
+    const maxR = tab.rows - 1;
+    const maxC = tab.cols - 1;
+    const has = (r: number, c: number): boolean => {
+      if (r < 0 || c < 0 || r > maxR || c > maxC) return false;
+      const cell = tab.cells[key(r, c)];
+      const v = cell?.v;
+      return !!cell && v !== null && v !== undefined && v !== '';
+    };
+    let r = this.anchor.r;
+    let c = this.anchor.c;
+    if (has(r, c)) {
+      while (has(r + dr, c + dc)) {
+        r += dr;
+        c += dc;
+      }
+    } else {
+      while (r + dr >= 0 && r + dr <= maxR && c + dc >= 0 && c + dc <= maxC && !has(r + dr, c + dc)) {
+        r += dr;
+        c += dc;
+      }
+      if (has(r + dr, c + dc)) {
+        r += dr;
+        c += dc;
+      }
+    }
+    return { r: clamp(r, 0, maxR), c: clamp(c, 0, maxC) };
   }
 
   private scrollIntoView(r: number, c: number): void {
@@ -1286,28 +1409,40 @@ export class Grid {
     e.preventDefault();
     const table = parseDelimited(data);
     const tab = this.tab();
-    const inverse = this.snapshotRect(
-      { r1: this.anchor.r, c1: this.anchor.c, r2: this.anchor.r + table.rows.length - 1, c2: this.anchor.c + Math.max(0, ...table.rows.map((r) => r.length)) - 1 },
-      'all',
-    );
-    this.batch(
-      [
-        {
-          k: 'paste',
-          tab: tab.id,
-          to: key(this.anchor.r, this.anchor.c),
-          rows: table.rows.map((row) =>
-            row.map((v) => {
-              const n = v.trim();
-              if (n === '') return null;
-              if (/^-?\d+(\.\d+)?$/.test(n) && n.replace(/[.-]/g, '').length < 15) return Number(n);
-              return v;
-            }),
-          ),
-        } as Op,
-      ],
-      inverse,
-    );
+    const dest = {
+      r1: this.anchor.r,
+      c1: this.anchor.c,
+      r2: this.anchor.r + table.rows.length - 1,
+      c2: this.anchor.c + Math.max(0, ...table.rows.map((r) => r.length)) - 1,
+    };
+    const ops: Op[] = [
+      {
+        k: 'paste',
+        tab: tab.id,
+        to: key(this.anchor.r, this.anchor.c),
+        rows: table.rows.map((row) =>
+          row.map((v) => {
+            const n = v.trim();
+            if (n === '') return null;
+            if (/^-?\d+(\.\d+)?$/.test(n) && n.replace(/[.-]/g, '').length < 15) return Number(n);
+            return v;
+          }),
+        ),
+      } as Op,
+    ];
+    const inverse = this.snapshotRect(dest, 'all');
+    const clip = this.clipboard;
+    if (clip?.cut) {
+      const src = clip.cut;
+      for (let r = src.r1; r <= Math.min(src.r2, tab.rows - 1); r++) {
+        for (let c = src.c1; c <= Math.min(src.c2, tab.cols - 1); c++) {
+          ops.push({ k: 'set', tab: tab.id, a1: key(r, c), f: null, v: null } as Op);
+        }
+      }
+      inverse.unshift(...this.snapshotRect(src, 'content'));
+      this.clipboard = null;
+    }
+    this.batch(ops, inverse);
   }
 
   setSelection(rect: Rect, focusCell = true): void {
@@ -1327,7 +1462,26 @@ export class Grid {
   }
 
   setFormulaBar(text: string): void {
-    if (!this.editor) this.beginEdit(text);
+    if (!this.host.editable()) return;
+    if (this.editor) this.commitEdit();
+    const tab = this.tab();
+    const { r, c } = this.anchor;
+    if (r >= tab.rows || c >= tab.cols) return;
+    const prev = tab.cells[key(r, c)];
+    const op = this.parseValue(text, r, c);
+    const unchanged = (op.f ?? null) === (prev?.f ?? null) && String(op.v ?? '') === String(prev?.v ?? '');
+    if (!unchanged) {
+      const before: Op = { k: 'set', tab: tab.id, a1: key(r, c), f: prev?.f ?? null, v: prev?.v ?? null } as Op;
+      this.record(op, before);
+    }
+    this.invalidate();
+    this.report();
+  }
+
+  cellContent(): string {
+    const cell = this.tab().cells[key(this.anchor.r, this.anchor.c)];
+    if (!cell) return '';
+    return cell.f ?? (cell.v === undefined || cell.v === null ? '' : String(cell.v));
   }
 
   setTab(tabId: string): void {

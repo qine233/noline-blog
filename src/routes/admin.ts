@@ -53,7 +53,7 @@ export const adminRoutes = new Hono<AppEnv>();
 adminRoutes.use('*', async (c, next) => {
   const path = new URL(c.req.url).pathname;
   if (!path.startsWith('/admin')) return next();
-  if (path === '/admin/login' || path === '/admin/setup' || path === '/admin/logout' || path === '/admin/dev-login') {
+  if (path === '/admin/login' || path === '/admin/setup' || path === '/admin/logout') {
     return next();
   }
   const token = getCookie(c, SESSION_COOKIE);
